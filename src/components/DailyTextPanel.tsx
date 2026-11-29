@@ -119,15 +119,20 @@ function LittleOnes({
       >
         {imageUrl ? (
           <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={imageUrl}
-              alt=""
-              className={`w-full h-full object-cover transition-all duration-700 ${
-                imgOpen ? "grayscale-0" : "grayscale"
-              }`}
-            />
-            <span className="absolute bottom-2 text-sm text-white drop-shadow font-medium">
+            {/* object-contain + letterbox bg so the whole picture is
+                visible inside the card at any screen size, with the
+                card itself still looking like a tile. */}
+            <div className="absolute inset-0 bg-zinc-50 dark:bg-zinc-900 flex items-center justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={imageUrl}
+                alt=""
+                className={`max-w-full max-h-full object-contain p-2 transition-all duration-700 ${
+                  imgOpen ? "grayscale-0" : "grayscale"
+                }`}
+              />
+            </div>
+            <span className="absolute bottom-2 left-0 right-0 text-sm text-zinc-700 dark:text-zinc-200 font-medium drop-shadow-sm bg-white/70 dark:bg-zinc-900/70 py-1">
               {imgOpen ? "✨ Beautiful! ✨" : "Tap to colour me!"}
             </span>
           </>
@@ -179,18 +184,25 @@ function ImageStrip({ images }: { images: DailyImage[] }) {
         images.length === 1
           ? "grid-cols-1"
           : images.length === 2
-            ? "grid-cols-2"
-            : "grid-cols-2 sm:grid-cols-3"
+            ? "grid-cols-1 sm:grid-cols-2"
+            : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
       }`}
     >
       {images.map((img, i) => (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
+        // Fixed-aspect tile with a letterbox background and object-contain
+        // so the whole picture is always visible — no cropping — while the
+        // tile itself scales fluidly with the grid column width.
+        <div
           key={i}
-          src={img.path}
-          alt={img.altText}
-          className="w-full h-48 object-cover rounded-xl border border-zinc-200 dark:border-zinc-800"
-        />
+          className="relative w-full aspect-[4/3] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 overflow-hidden"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={img.path}
+            alt={img.altText}
+            className="absolute inset-0 w-full h-full object-contain p-2"
+          />
+        </div>
       ))}
     </div>
   );
