@@ -208,9 +208,19 @@ export default function DailyTextEpub() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ drafts, paraphrases: paste }),
       });
-      const data = (await res.json()) as SaveResult | { error: string };
+      const data = (await res.json()) as
+        | SaveResult
+        | { error: string; details?: { fieldErrors?: Record<string, string[]> } };
       if (!res.ok || "error" in data) {
-        throw new Error(("error" in data && data.error) || "Save failed");
+        const base = ("error" in data && data.error) || "Save failed";
+        const fe =
+          ("details" in data && data.details?.fieldErrors) || undefined;
+        const extras = fe
+          ? Object.entries(fe)
+              .map(([k, v]) => `${k}: ${v.join(", ")}`)
+              .join(" · ")
+          : "";
+        throw new Error(extras ? `${base} — ${extras}` : base);
       }
       setSaveResult(data);
       setStep("done");

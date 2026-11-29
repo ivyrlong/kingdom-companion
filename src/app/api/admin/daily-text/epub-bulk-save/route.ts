@@ -35,7 +35,10 @@ const bodySchema = z.object({
       z.object({
         date: z.string().min(10), // ISO
         scriptureRef: z.string().min(1),
-        scriptureText: z.string().min(1),
+        // Scripture text may be empty when the EPUB page is citation-only
+        // (no inline quote before the em-dash). `fillScriptureTexts`
+        // backfills it from the BibleVerse catalog, so empty is fine.
+        scriptureText: z.string().default(""),
       }),
     )
     .min(1),
