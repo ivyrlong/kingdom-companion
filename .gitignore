@@ -56,3 +56,8 @@ next-env.d.ts
 !/public/uploads/.gitkeep
 # If you deliberately want to add a new baked-in image, use
 # `git add -f public/uploads/xxx.png`.
+
+# One-off local dumps and scratch outputs under prisma/ (leading
+# underscore marks them as "not part of the schema or migrations").
+prisma/_*.sql
+

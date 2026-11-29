@@ -4,6 +4,12 @@ import { useEffect, useMemo, useState, useCallback } from "react";
 import { buildBlanks, shuffle } from "@/lib/fill-in-blank";
 import Confetti from "@/components/Confetti";
 
+export interface DailyImage {
+  /** Absolute `/uploads/...` path, ready to render. */
+  path: string;
+  altText: string;
+}
+
 export interface DailyTextPanelProps {
   ageGroup: string;
   packId: string;
@@ -11,7 +17,10 @@ export interface DailyTextPanelProps {
   text: string;
   comment: string | null;
   simplifiedComment: string | null;
+  /** Legacy: first visible image (same as `images[0]?.path`). */
   imageUrl: string | null;
+  /** Every image on the pack that passes this viewer's age filter. */
+  images: DailyImage[];
   vocabulary: string[];
   questions: string[];
   savedResponses: Record<number, string>;
@@ -160,6 +169,33 @@ function LittleOnes({
   );
 }
 
+/* ── Image gallery strip ──────────────────────────────────────────── */
+
+function ImageStrip({ images }: { images: DailyImage[] }) {
+  if (images.length === 0) return null;
+  return (
+    <div
+      className={`grid gap-3 ${
+        images.length === 1
+          ? "grid-cols-1"
+          : images.length === 2
+            ? "grid-cols-2"
+            : "grid-cols-2 sm:grid-cols-3"
+      }`}
+    >
+      {images.map((img, i) => (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          key={i}
+          src={img.path}
+          alt={img.altText}
+          className="w-full h-48 object-cover rounded-xl border border-zinc-200 dark:border-zinc-800"
+        />
+      ))}
+    </div>
+  );
+}
+
 /* ── Youth: fill-in-the-blank + comment + questions ────────────────── */
 
 function Youth({
@@ -167,6 +203,7 @@ function Youth({
   reference,
   text,
   comment,
+  images,
   vocabulary,
   questions,
   savedResponses,
@@ -292,6 +329,8 @@ function Youth({
         </div>
       )}
 
+      <ImageStrip images={images} />
+
       {questions.length > 0 && (
         <div className="space-y-4">
           {questions.map((q, idx) => (
@@ -374,20 +413,23 @@ function ResponseBox({
 
 /* ── Adult: plain ──────────────────────────────────────────────────── */
 
-function Adult({ reference, text, comment }: DailyTextPanelProps) {
+function Adult({ reference, text, comment, images }: DailyTextPanelProps) {
   return (
-    <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-6 sm:p-8">
-      <p className="text-sm font-semibold text-coral-600 dark:text-coral-400 mb-1">
-        {reference}
-      </p>
-      <p className="text-lg text-zinc-800 dark:text-zinc-100 leading-relaxed mb-5">
-        “{text}”
-      </p>
+    <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-6 sm:p-8 space-y-5">
+      <div>
+        <p className="text-sm font-semibold text-coral-600 dark:text-coral-400 mb-1">
+          {reference}
+        </p>
+        <p className="text-lg text-zinc-800 dark:text-zinc-100 leading-relaxed">
+          “{text}”
+        </p>
+      </div>
       {comment && (
         <p className="text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap">
           {comment}
         </p>
       )}
+      <ImageStrip images={images} />
     </div>
   );
 }

@@ -42,7 +42,8 @@ export default async function GamePage({
   if (packId) {
     const pack = await prisma.contentPack.findUnique({
       where: { id: packId },
-      include: { images: { take: 1 } },
+      // Fetch more than one image so age-filtering has candidates.
+      include: { images: { take: 10 } },
     });
     if (pack) {
       contentPack = {
@@ -69,7 +70,10 @@ export default async function GamePage({
           ?? coloringImages[0];
         if (picked) imageUrl = `/${picked.path}`;
       } else if (pack.images.length > 0) {
-        imageUrl = `/${pack.images[0].path}`;
+        const { filterImagesForViewer } = await import("@/lib/image-age");
+        const visible = filterImagesForViewer(pack.images, userAgeGroup as AgeGroup);
+        const picked = visible[0] ?? pack.images[0];
+        imageUrl = `/${picked.path}`;
       }
     }
   }

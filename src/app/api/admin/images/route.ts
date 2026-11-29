@@ -61,6 +61,47 @@ function parseCategoriesField(raw: FormDataEntryValue | null): ImageCategoryValu
   return result;
 }
 
+/**
+ * Parse `ageGroups` from the form. Accepts a JSON array ("["YOUTH",
+ * "ADULT"]"), a comma list ("YOUTH,ADULT"), or one FormData entry per
+ * value (multiple `ageGroups` fields). Returns [] for the "all ages"
+ * case and null if any value is invalid.
+ */
+type AgeGroupValue = (typeof VALID_AGE_GROUPS)[number];
+function parseAgeGroupsField(formData: FormData): AgeGroupValue[] | null {
+  const many = formData.getAll("ageGroups");
+  if (many.length > 1) {
+    const result: AgeGroupValue[] = [];
+    for (const v of many) {
+      const s = typeof v === "string" ? v.trim() : "";
+      if (!s) continue;
+      if (!VALID_AGE_GROUPS.includes(s as AgeGroupValue)) return null;
+      if (!result.includes(s as AgeGroupValue))
+        result.push(s as AgeGroupValue);
+    }
+    return result;
+  }
+  const raw = formData.get("ageGroups");
+  if (raw == null) return [];
+  const str = raw.toString().trim();
+  if (!str) return [];
+  let arr: unknown;
+  try {
+    arr = JSON.parse(str);
+  } catch {
+    arr = str.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  if (!Array.isArray(arr)) return null;
+  const result: AgeGroupValue[] = [];
+  for (const item of arr) {
+    if (typeof item !== "string") return null;
+    if (!VALID_AGE_GROUPS.includes(item as AgeGroupValue)) return null;
+    if (!result.includes(item as AgeGroupValue))
+      result.push(item as AgeGroupValue);
+  }
+  return result;
+}
+
 export async function GET(req: Request) {
   const session = await auth();
   if (!session?.user || (session.user as { role?: string }).role !== "ADMIN") {
@@ -147,6 +188,14 @@ export async function POST(req: Request) {
     );
   }
 
+  const ageGroups = parseAgeGroupsField(formData);
+  if (ageGroups === null) {
+    return NextResponse.json(
+      { error: `Each ageGroups value must be one of: ${VALID_AGE_GROUPS.join(", ")}` },
+      { status: 400 },
+    );
+  }
+
   // Validate file type
   if (!ALLOWED_TYPES.includes(file.type)) {
     return NextResponse.json(
@@ -196,6 +245,7 @@ export async function POST(req: Request) {
       altText,
       categories,
       ageGroup: ageGroup as (typeof VALID_AGE_GROUPS)[number],
+      ageGroups,
       tags: JSON.parse(JSON.stringify(tags)),
       contentPackId: contentPackId || null,
     },

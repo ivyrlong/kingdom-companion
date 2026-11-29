@@ -8,6 +8,10 @@ import { getTodayRange } from "@/lib/week";
 import { resolveCardImage } from "@/lib/card-image";
 import GameCardGrid from "@/components/GameCardGrid";
 import DailyTextPanel from "@/components/DailyTextPanel";
+import {
+  filterImagesForViewer,
+  type AgeGroupValue,
+} from "@/lib/image-age";
 
 export default async function Home() {
   const session = await auth();
@@ -84,7 +88,14 @@ export default async function Home() {
   const scripture = pack
     ? ((pack.scriptures as { reference: string; text: string }[])[0] ?? null)
     : null;
-  const dailyImage = pack?.images?.[0] ? `/${pack.images[0].path}` : null;
+  // Images visible to this viewer, in the order the admin uploaded them.
+  const visibleImages = pack
+    ? filterImagesForViewer(
+        pack.images,
+        userAgeGroup as AgeGroupValue,
+      ).map((img) => ({ path: `/${img.path}`, altText: img.altText }))
+    : [];
+  const dailyImage = visibleImages[0]?.path ?? null;
   const dailyQuestions = pack
     ? (pack.questions as { question: string }[])
         .map((q) => q.question)
@@ -130,6 +141,7 @@ export default async function Home() {
             comment={pack.comment}
             simplifiedComment={pack.simplifiedComment}
             imageUrl={dailyImage}
+            images={visibleImages}
             vocabulary={pack.vocabulary as string[]}
             questions={dailyQuestions}
             savedResponses={savedResponses}

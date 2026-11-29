@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { z } from "zod";
 import { questionSchema, oclmSectionSchema } from "../_schemas";
 import { fillScriptureTexts } from "@/lib/bible-verses";
+import { Prisma } from "@prisma/client";
 
 const updateSchema = z.object({
   title: z.string().min(1).optional(),
@@ -21,6 +22,22 @@ const updateSchema = z.object({
   keyPhrases: z.array(z.string()).optional(),
   comment: z.string().nullable().optional(),
   simplifiedComment: z.string().nullable().optional(),
+  // Per-tier daily-text summaries. All four tiers are optional; any
+  // omitted tier simply isn't updated. The family tier is the only
+  // one that carries an optional discussionQuestion.
+  commentByTier: z
+    .object({
+      littleOnes: z.object({ summary: z.string() }).optional(),
+      youth: z.object({ summary: z.string() }).optional(),
+      adult: z.object({ summary: z.string() }).optional(),
+      family: z
+        .object({
+          summary: z.string(),
+          discussionQuestion: z.string().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   // WOL metadata — same fields admins can set on create. JSON columns
   // (themeScripture) can't carry a JS `null` through Prisma's typed
   // update input, so they're optional-only.
@@ -105,10 +122,31 @@ export async function PATCH(
     data.scriptures = await fillScriptureTexts(prisma, data.scriptures);
   }
 
+  // commentByTier is stored as JSON; strip it out of `data` so Prisma
+  // sees the right typed shape, then re-attach via the update payload.
+  const { commentByTier, ...rest } = data;
+  const updatePayload: Prisma.ContentPackUpdateInput = {
+    ...(rest as Prisma.ContentPackUpdateInput),
+  };
+  if (commentByTier) {
+    updatePayload.commentByTier =
+      commentByTier as unknown as Prisma.InputJsonValue;
+    // Keep legacy mirrors in sync so pre-tiering readers still render.
+    if (commentByTier.adult?.summary && rest.comment === undefined) {
+      updatePayload.comment = commentByTier.adult.summary;
+    }
+    if (
+      commentByTier.littleOnes?.summary &&
+      rest.simplifiedComment === undefined
+    ) {
+      updatePayload.simplifiedComment = commentByTier.littleOnes.summary;
+    }
+  }
+
   try {
     const updated = await prisma.contentPack.update({
       where: { id },
-      data,
+      data: updatePayload,
     });
     return NextResponse.json(updated);
   } catch (e: unknown) {

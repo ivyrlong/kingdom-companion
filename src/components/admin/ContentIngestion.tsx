@@ -3,6 +3,7 @@
 import { useState } from "react";
 import DailyTextForm from "./DailyTextForm";
 import DailyTextBulk from "./DailyTextBulk";
+import DailyTextEpub from "./DailyTextEpub";
 
 interface ScriptureEntry {
   reference: string;
@@ -57,7 +58,9 @@ type Step = "paste" | "review" | "done";
 
 export default function ContentIngestion() {
   const [step, setStep] = useState<Step>("paste");
-  const [dailyMode, setDailyMode] = useState<"single" | "bulk">("single");
+  const [dailyMode, setDailyMode] = useState<"single" | "bulk" | "epub">(
+    "epub",
+  );
   const [sourceText, setSourceText] = useState("");
   const [title, setTitle] = useState("");
   const [source, setSource] = useState<
@@ -411,7 +414,7 @@ export default function ContentIngestion() {
         {isDaily ? (
           <div className="space-y-6">
             <div className="flex gap-2">
-              {(["single", "bulk"] as const).map((m) => (
+              {(["epub", "single", "bulk"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -422,11 +425,21 @@ export default function ContentIngestion() {
                       : "bg-white dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-coral-400"
                   }`}
                 >
-                  {m === "single" ? "Single entry" : "Bulk upload (CSV)"}
+                  {m === "epub"
+                    ? "EPUB upload (recommended)"
+                    : m === "single"
+                      ? "Single entry"
+                      : "Bulk upload (CSV)"}
                 </button>
               ))}
             </div>
-            {dailyMode === "single" ? <DailyTextForm /> : <DailyTextBulk />}
+            {dailyMode === "epub" ? (
+              <DailyTextEpub />
+            ) : dailyMode === "single" ? (
+              <DailyTextForm />
+            ) : (
+              <DailyTextBulk />
+            )}
           </div>
         ) : (
           <>

@@ -18,7 +18,9 @@ interface ImageAsset {
   path: string;
   altText: string;
   categories: string[];
+  /** Legacy primary age; `ageGroups` is the new multi-value field. */
   ageGroup: string;
+  ageGroups: string[];
   tags: string[];
   width: number | null;
   height: number | null;
@@ -115,6 +117,9 @@ export default function ImageManager() {
   const [queue, setQueue] = useState<PendingUpload[]>([]);
   const [uploadCategories, setUploadCategories] = useState<string[]>(["SCENE"]);
   const [ageGroup, setAgeGroup] = useState<string>("FAMILY");
+  // Multi-age targeting. Empty = "all ages"; a non-empty subset gates the
+  // image to viewers in those age groups (FAMILY matches everyone).
+  const [uploadAgeGroups, setUploadAgeGroups] = useState<string[]>([]);
   const [uploadPackId, setUploadPackId] = useState<string>("");
 
   /* State – content packs (for linking) */
@@ -262,6 +267,7 @@ export default function ImageManager() {
       formData.append("file", item.file);
       formData.append("categories", JSON.stringify(uploadCategories));
       formData.append("ageGroup", ageGroup);
+      formData.append("ageGroups", JSON.stringify(uploadAgeGroups));
       if (uploadPackId) formData.append("contentPackId", uploadPackId);
       formData.append("altText", altText);
       formData.append("tags", sharedTags);
@@ -348,6 +354,7 @@ export default function ImageManager() {
         body: JSON.stringify({
           categories: updated.categories,
           ageGroup: updated.ageGroup,
+          ageGroups: updated.ageGroups,
           altText: updated.altText,
           tags: updated.tags,
           contentPackId: updated.contentPackId ?? null,
@@ -575,7 +582,7 @@ export default function ImageManager() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">
-                Age Group
+                Primary Age Group
               </label>
               <select
                 value={ageGroup}
@@ -588,6 +595,39 @@ export default function ImageManager() {
                   </option>
                 ))}
               </select>
+              <div className="mt-2">
+                <div className="text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                  Also show to (optional)
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {AGE_GROUPS.map((ag) => {
+                    const on = uploadAgeGroups.includes(ag);
+                    return (
+                      <button
+                        key={ag}
+                        type="button"
+                        onClick={() =>
+                          setUploadAgeGroups((prev) =>
+                            prev.includes(ag)
+                              ? prev.filter((x) => x !== ag)
+                              : [...prev, ag],
+                          )
+                        }
+                        className={`text-xs px-2 py-1 rounded-full border ${
+                          on
+                            ? "bg-coral-600 border-coral-600 text-white"
+                            : "bg-white dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400"
+                        }`}
+                      >
+                        {AGE_GROUP_LABELS[ag]}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-500">
+                  Leave empty = show to everyone. Pick 1+ to restrict.
+                </p>
+              </div>
             </div>
 
             <div>
@@ -954,6 +994,7 @@ function EditImageModal({
 }) {
   const [categories, setCategories] = useState<string[]>(image.categories);
   const [ageGroup, setAgeGroup] = useState<string>(image.ageGroup);
+  const [ageGroups, setAgeGroups] = useState<string[]>(image.ageGroups ?? []);
   const [altText, setAltText] = useState<string>(image.altText);
   const [tagsStr, setTagsStr] = useState<string>(image.tags.join(", "));
   const [contentPackId, setContentPackId] = useState<string>(
@@ -967,6 +1008,12 @@ function EditImageModal({
     );
   };
 
+  const toggleAgeGroup = (ag: string) => {
+    setAgeGroups((prev) =>
+      prev.includes(ag) ? prev.filter((x) => x !== ag) : [...prev, ag],
+    );
+  };
+
   const handleSave = () => {
     setSaving(true);
     const tags = tagsStr.split(",").map((t) => t.trim()).filter(Boolean);
@@ -974,6 +1021,7 @@ function EditImageModal({
       ...image,
       categories,
       ageGroup,
+      ageGroups,
       altText,
       tags,
       contentPackId: contentPackId || null,
@@ -1055,7 +1103,7 @@ function EditImageModal({
           {/* Age Group */}
           <div className="mb-4">
             <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">
-              Age Group
+              Primary Age Group
             </label>
             <select
               value={ageGroup}
@@ -1068,6 +1116,33 @@ function EditImageModal({
                 </option>
               ))}
             </select>
+            <div className="mt-3">
+              <div className="text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                Visible to these age groups
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {AGE_GROUPS.map((ag) => {
+                  const on = ageGroups.includes(ag);
+                  return (
+                    <button
+                      key={ag}
+                      type="button"
+                      onClick={() => toggleAgeGroup(ag)}
+                      className={`text-xs px-2 py-1 rounded-full border ${
+                        on
+                          ? "bg-coral-600 border-coral-600 text-white"
+                          : "bg-white dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400"
+                      }`}
+                    >
+                      {AGE_GROUP_LABELS[ag]}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-500">
+                Leave empty = show to everyone. Pick one or more to restrict.
+              </p>
+            </div>
           </div>
 
           {/* Content pack */}

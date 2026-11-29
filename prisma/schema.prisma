@@ -246,7 +246,14 @@ model ImageAsset {
   path          String // relative path from public/ (e.g. "uploads/abc123.jpg")
   altText       String          @default("")
   categories    ImageCategory[] @default([])
+  // Legacy single-age field kept for migration safety. New code reads
+  // `ageGroups` when non-empty and falls back to [ageGroup] otherwise.
   ageGroup      AgeGroup        @default(FAMILY)
+  /// Multi-age targeting. Empty = visible to every age group. Non-empty =
+  /// visible only to viewers whose profile.ageGroup is in this list, with
+  /// FAMILY always treated as inclusive (a FAMILY viewer sees any image
+  /// tagged for any age, and an image tagged FAMILY shows for everyone).
+  ageGroups     AgeGroup[]      @default([])
   tags          Json            @default("[]") // string[]
   width         Int?
   height        Int?

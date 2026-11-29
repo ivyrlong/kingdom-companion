@@ -20,6 +20,7 @@ const VALID_AGE_GROUPS = ["LITTLE_ONES", "YOUTH", "ADULT", "FAMILY"] as const;
 const updateSchema = z.object({
   categories: z.array(z.enum(VALID_CATEGORIES)).min(1).optional(),
   ageGroup: z.enum(VALID_AGE_GROUPS).optional(),
+  ageGroups: z.array(z.enum(VALID_AGE_GROUPS)).optional(),
   altText: z.string().optional(),
   tags: z.array(z.string()).optional(),
   contentPackId: z.string().nullable().optional(),
@@ -52,10 +53,13 @@ export async function PATCH(
     );
   }
 
-  // Deduplicate categories if provided
+  // Deduplicate categories and ageGroups if provided
   const data = { ...parsed.data };
   if (data.categories) {
     data.categories = Array.from(new Set(data.categories));
+  }
+  if (data.ageGroups) {
+    data.ageGroups = Array.from(new Set(data.ageGroups));
   }
 
   try {

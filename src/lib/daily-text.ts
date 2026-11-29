@@ -502,6 +502,211 @@ Return ONE JSON object, no code fences, no commentary, with exactly this shape:
 Return the JSON object now.`;
 }
 
+// ── Bulk variant (one prompt for many days at once) ───────────────────
+
+export interface BulkDailyPromptEntry {
+  /** ISO date; the AI response is keyed by this exact string. */
+  date: string;
+  scriptureRef: string;
+  scriptureText: string;
+  /** The published comment to paraphrase. Dropped after prompt build. */
+  sourceComment: string;
+}
+
+/**
+ * One prompt covering many days. The admin pastes this into ChatGPT or
+ * Claude once and gets back a JSON array; each element is applied to
+ * one day via `createOrReplaceDailyText`.
+ *
+ * Practical limits: keep batches to about 30 days per prompt — a full
+ * year's input + output can exceed 150K tokens, past what ChatGPT Plus
+ * and even Claude.ai reliably return in one response.
+ */
+export function buildBulkDailyTextPrompt(
+  entries: BulkDailyPromptEntry[],
+): string {
+  const briefs = DAILY_TIERS.map(
+    (tier, i) => `  ${i + 1}. ${TIER_BRIEFS[tier]}`,
+  ).join("\n");
+
+  const dayBlocks = entries
+    .map((e, i) => {
+      const date = new Date(e.date);
+      const dateStr = date.toLocaleDateString("en-US", {
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+      const citation = toCitation(e.scriptureRef);
+      const iso = date.toISOString().slice(0, 10);
+      return `── Day ${i + 1} ──
+date: ${iso}
+title: ${dateStr}
+scripture (${citation.label}): "${e.scriptureText.trim()}"
+published comment (REWRITE — do not copy wording):
+${e.sourceComment.trim().slice(0, 6000)}`;
+    })
+    .join("\n\n");
+
+  return `${SYSTEM_RULES}
+
+You will receive ${entries.length} daily entries at once. Rewrite EACH one into four age-tiered summaries using the briefs below. Return ONE JSON array, one object per day, in the SAME ORDER as the input, with an added "date" key copied verbatim from each day's "date:" line so entries can be matched back.
+
+Tier briefs:
+
+${briefs}
+
+Return the array as ONE JSON value, no code fences, no commentary, with exactly this shape:
+[
+  {
+    "date": "YYYY-MM-DD",
+    "littleOnes": { "summary": "..." },
+    "youth":      { "summary": "..." },
+    "adult":      { "summary": "..." },
+    "family":     { "summary": "...", "discussionQuestion": "..." }
+  },
+  ...
+]
+
+──────────────────────────────────────────────────────────────
+ENTRIES
+──────────────────────────────────────────────────────────────
+
+${dayBlocks}
+
+──────────────────────────────────────────────────────────────
+Return the JSON array now, with exactly ${entries.length} elements.`;
+}
+
+export interface BulkDailyTierResult {
+  date: string; // ISO YYYY-MM-DD
+  commentByTier: DailyCommentByTier;
+  tiersWritten: DailyTier[];
+  missingTiers: DailyTier[];
+  overLengthTiers: DailyTier[];
+}
+
+export interface AppliedBulkDailyText {
+  /** One entry per parseable day in the response, keyed by ISO date. */
+  entries: Map<string, BulkDailyTierResult>;
+  /**
+   * Days that appeared in the response but had no usable tiers. Keeps
+   * the admin from silently losing a day to a malformed element.
+   */
+  unusable: Array<{ date: string; reason: string }>;
+  /** Response elements that didn't carry a recognisable date. */
+  orphaned: number;
+}
+
+/**
+ * Parse a pasted bulk-AI response (a JSON array) into per-day tier
+ * results. Tolerant of markdown fences and of the "tiers": wrapper the
+ * single-day variant also accepts on each element.
+ */
+export function applyPastedBulkDailyText(rawPasted: string): AppliedBulkDailyText {
+  const stripped = rawPasted
+    .replace(/^\s*```(?:json)?\s*/i, "")
+    .replace(/\s*```\s*$/, "")
+    .trim();
+
+  if (!stripped) {
+    throw new Error("Nothing pasted — copy the AI's full JSON array reply.");
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripped);
+  } catch (e) {
+    throw new Error(
+      `Response is not valid JSON: ${
+        e instanceof Error ? e.message : String(e)
+      }. Paste the entire JSON array, with no code fences.`,
+    );
+  }
+
+  // Accept either a bare array or `{ entries: [...] }`.
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).entries)
+      ? ((parsed as Record<string, unknown>).entries as unknown[])
+      : null;
+  if (!list) {
+    throw new Error("Response must be a JSON array of day objects.");
+  }
+
+  const entries = new Map<string, BulkDailyTierResult>();
+  const unusable: AppliedBulkDailyText["unusable"] = [];
+  let orphaned = 0;
+
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const el = raw as Record<string, unknown>;
+
+    // Pull the date — tolerate ISO or just YYYY-MM-DD.
+    const dateRaw = typeof el.date === "string" ? el.date : "";
+    const iso = dateRaw.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+      orphaned += 1;
+      continue;
+    }
+
+    // The per-day tier body sits either flat on `el` or nested under
+    // `el.tiers` — mirror what applyPastedDailyText accepts.
+    const bodyRaw =
+      el.tiers && typeof el.tiers === "object" && !Array.isArray(el.tiers)
+        ? (el.tiers as Record<string, unknown>)
+        : el;
+
+    const tiers: Partial<Record<DailyTier, TierComment>> = {};
+    const missingTiers: DailyTier[] = [];
+    const overLengthTiers: DailyTier[] = [];
+
+    for (const tier of DAILY_TIERS) {
+      const rawTier = bodyRaw[tier];
+      const cleaned =
+        typeof rawTier === "string"
+          ? cleanTier({ summary: rawTier })
+          : cleanTier(rawTier);
+      if (!cleaned) {
+        missingTiers.push(tier);
+        continue;
+      }
+      if (cleaned.summary.length > TIER_LIMITS[tier]) {
+        overLengthTiers.push(tier);
+      }
+      tiers[tier] =
+        tier === "family" ? cleaned : { summary: cleaned.summary };
+    }
+
+    if (missingTiers.length === DAILY_TIERS.length) {
+      unusable.push({ date: iso, reason: "no usable tiers" });
+      continue;
+    }
+
+    const complete = {} as DailyCommentByTier;
+    for (const tier of DAILY_TIERS) {
+      const direct = tiers[tier];
+      if (direct) {
+        complete[tier] = direct;
+        continue;
+      }
+      const donor = TIER_FALLBACKS[tier].find((t) => tiers[t]);
+      complete[tier] = { summary: tiers[donor!]!.summary };
+    }
+
+    entries.set(iso, {
+      date: iso,
+      commentByTier: complete,
+      tiersWritten: DAILY_TIERS.filter((t) => tiers[t]),
+      missingTiers,
+      overLengthTiers,
+    });
+  }
+
+  return { entries, unusable, orphaned };
+}
+
 export interface AppliedDailyText {
   commentByTier: DailyCommentByTier;
   /** Tiers the AI returned usable text for. */

@@ -22,6 +22,18 @@ interface QuestionEntry {
   options: string[];
 }
 
+interface TierSummary {
+  summary: string;
+  discussionQuestion?: string;
+}
+
+interface CommentByTier {
+  littleOnes?: TierSummary;
+  youth?: TierSummary;
+  adult?: TierSummary;
+  family?: TierSummary;
+}
+
 interface ContentPack {
   id: string;
   title: string;
@@ -35,6 +47,10 @@ interface ContentPack {
   keyPhrases: string[];
   comment?: string | null;
   simplifiedComment?: string | null;
+  // Four age-tiered summaries, when the pack was built by the EPUB
+  // bulk workflow or edited via the tier editor below. Tiers not set
+  // here fall back to legacy comment / simplifiedComment on render.
+  commentByTier?: CommentByTier | null;
   createdAt: string;
   meetingWeek?: { id: string; weekOf: string; title: string } | null;
   // Pictures linked to this pack (via the Images button). Loaded when the
@@ -247,6 +263,11 @@ export default function ContentPackManager() {
           keyPhrases: editData.keyPhrases,
           comment: editData.comment ?? null,
           simplifiedComment: editData.simplifiedComment ?? null,
+          // Only send commentByTier when it exists — the schema treats
+          // missing as "leave as-is", while sending `null` would reset it.
+          ...(editData.commentByTier
+            ? { commentByTier: editData.commentByTier }
+            : {}),
           // Only send the workbook outline for OCLM packs — the schema
           // accepts it as optional, but posting an empty array on a
           // Watchtower pack would nuke any existing data.
@@ -814,37 +835,42 @@ function ContentPackEditor({
       {(data.context === "DAILY" || data.source === "DAILY_TEXT") && (
         <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-6 space-y-4">
           <h3 className="font-semibold text-zinc-900 dark:text-zinc-50">
-            Daily Text
+            Daily Text — Age-tier summaries
           </h3>
-          <div>
-            <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">
-              Comment <span className="text-zinc-400">(Youth / Adult)</span>
-            </label>
-            <textarea
-              value={data.comment ?? ""}
-              onChange={(e) => onChange({ ...data, comment: e.target.value })}
-              rows={5}
-              className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-coral-500 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">
-              Simplified comment{" "}
-              <span className="text-zinc-400">(Little Ones)</span>
-            </label>
-            <textarea
-              value={data.simplifiedComment ?? ""}
-              onChange={(e) =>
-                onChange({ ...data, simplifiedComment: e.target.value })
-              }
-              rows={4}
-              className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-coral-500 text-sm"
-            />
-          </div>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            These four summaries (plus the family discussion question) are
+            what the home page shows per viewer. Edit directly or paste
+            fresh AI output here.
+          </p>
+          <TierEditor
+            tier="littleOnes"
+            label="Little Ones"
+            data={data}
+            onChange={onChange}
+          />
+          <TierEditor
+            tier="youth"
+            label="Youth"
+            data={data}
+            onChange={onChange}
+          />
+          <TierEditor
+            tier="adult"
+            label="Adult"
+            data={data}
+            onChange={onChange}
+          />
+          <TierEditor
+            tier="family"
+            label="Family (adult reading aloud)"
+            data={data}
+            onChange={onChange}
+            withDiscussionQuestion
+          />
           <p className="text-xs text-zinc-400">
             Pictures for this day are managed with the{" "}
             <span className="font-medium">Images</span> button on the pack
-            list.
+            list — each image has its own age-group visibility.
           </p>
         </div>
       )}
@@ -1176,6 +1202,68 @@ function ContentPackEditor({
           Cancel
         </button>
       </div>
+    </div>
+  );
+}
+
+/* ── Per-tier summary editor (Daily Text) ─────────────────────────── */
+
+type TierKey = "littleOnes" | "youth" | "adult" | "family";
+
+function TierEditor({
+  tier,
+  label,
+  data,
+  onChange,
+  withDiscussionQuestion = false,
+}: {
+  tier: TierKey;
+  label: string;
+  data: ContentPack;
+  onChange: (next: ContentPack) => void;
+  withDiscussionQuestion?: boolean;
+}) {
+  const tierData = data.commentByTier?.[tier] ?? { summary: "" };
+
+  const update = (next: TierSummary) => {
+    const nextTiers: CommentByTier = { ...(data.commentByTier ?? {}) };
+    nextTiers[tier] = next;
+    // Mirror to the legacy columns so pre-tiering readers still render.
+    const patch: Partial<ContentPack> = { commentByTier: nextTiers };
+    if (tier === "adult") patch.comment = next.summary;
+    if (tier === "littleOnes") patch.simplifiedComment = next.summary;
+    onChange({ ...data, ...patch });
+  };
+
+  return (
+    <div className="space-y-2">
+      <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300">
+        {label}
+      </label>
+      <textarea
+        value={tierData.summary}
+        onChange={(e) =>
+          update({ ...tierData, summary: e.target.value })
+        }
+        rows={3}
+        className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-coral-500 text-sm"
+      />
+      {withDiscussionQuestion && (
+        <div>
+          <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+            Discussion question (family only)
+          </label>
+          <input
+            type="text"
+            value={tierData.discussionQuestion ?? ""}
+            onChange={(e) =>
+              update({ ...tierData, discussionQuestion: e.target.value })
+            }
+            placeholder="One open-ended question for the family to talk over…"
+            className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-coral-500 text-sm"
+          />
+        </div>
+      )}
     </div>
   );
 }
