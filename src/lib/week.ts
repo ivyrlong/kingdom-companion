@@ -53,3 +53,23 @@ export function getTodayRange(): { todayStart: Date; todayEnd: Date } {
   );
   return { todayStart, todayEnd };
 }
+
+/**
+ * Admin preview: resolve a UTC day range for a "YYYY-MM-DD" input so
+ * the home page can show the Daily Text for any date, not just today.
+ * Returns null when the string isn't a parseable ISO calendar date.
+ */
+export function getDayRangeFromISO(
+  iso: string | null | undefined,
+): { todayStart: Date; todayEnd: Date } | null {
+  if (!iso) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!m) return null;
+  const year = parseInt(m[1], 10);
+  const month = parseInt(m[2], 10) - 1;
+  const day = parseInt(m[3], 10);
+  const todayStart = new Date(Date.UTC(year, month, day));
+  if (Number.isNaN(todayStart.getTime())) return null;
+  const todayEnd = new Date(Date.UTC(year, month, day + 1));
+  return { todayStart, todayEnd };
+}

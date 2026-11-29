@@ -4,7 +4,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { getAgeGroup } from "@/lib/user";
-import { getTodayRange } from "@/lib/week";
+import { getTodayRange, getDayRangeFromISO } from "@/lib/week";
 import { resolveCardImage } from "@/lib/card-image";
 import GameCardGrid from "@/components/GameCardGrid";
 import DailyTextPanel from "@/components/DailyTextPanel";
@@ -13,8 +13,13 @@ import {
   type AgeGroupValue,
 } from "@/lib/image-age";
 
-export default async function Home() {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const session = await auth();
+  const params = await searchParams;
 
   // Logged-out visitors get the marketing splash.
   if (!session?.user) {
@@ -54,7 +59,16 @@ export default async function Home() {
   const userAgeGroup = await getAgeGroup(session.user.id);
   const firstName = (session.user.name ?? "friend").split(" ")[0];
 
-  const { todayStart, todayEnd } = getTodayRange();
+  // Admin preview: ?previewDate=YYYY-MM-DD swaps today's day range for
+  // any calendar day so the admin can see how upcoming Daily Text packs
+  // will render. The override is ignored for non-admins and silently
+  // dropped if the value isn't a parseable date.
+  const isAdmin =
+    (session.user as { role?: string }).role === "ADMIN";
+  const previewRaw = params.previewDate;
+  const previewIso = Array.isArray(previewRaw) ? previewRaw[0] : previewRaw;
+  const previewRange = isAdmin ? getDayRangeFromISO(previewIso) : null;
+  const { todayStart, todayEnd } = previewRange ?? getTodayRange();
 
   const pack = await prisma.contentPack.findFirst({
     where: {
@@ -114,8 +128,32 @@ export default async function Home() {
     });
   }
 
+  const previewLabel = previewRange
+    ? todayStart.toLocaleDateString("en-US", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+        timeZone: "UTC",
+      })
+    : null;
+
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
+      {previewLabel && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-4 py-2 text-sm">
+          <span className="text-amber-700 dark:text-amber-300">
+            <span className="font-semibold">Preview:</span> showing the home
+            page as of {previewLabel}.
+          </span>
+          <Link
+            href="/"
+            className="text-amber-700 dark:text-amber-300 underline hover:no-underline"
+          >
+            Exit preview
+          </Link>
+        </div>
+      )}
       <h1 className="text-3xl font-bold text-zinc-900 dark:text-zinc-50 mb-1">
         Hi, {firstName}! 👋
       </h1>
