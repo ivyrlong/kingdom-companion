@@ -183,6 +183,47 @@ export default function ContentPackManager() {
 
   /* ── Start editing ───────────────────────────────────────────────── */
 
+  /**
+   * Early DAILY_TEXT packs stored `questions` as a bare string[]; newer
+   * ones use the shared {question, answer, ...} shape. Normalise both so
+   * the editor doesn't render blank textareas on legacy rows (spreading
+   * a string into {...q} yields a per-character object, not a question).
+   */
+  const normaliseQuestions = (q: unknown): QuestionEntry[] => {
+    if (!Array.isArray(q)) return [];
+    return q.map((entry) => {
+      if (typeof entry === "string") {
+        return {
+          question: entry,
+          answer: "",
+          simplifiedAnswer: "",
+          keyWords: [],
+          options: [],
+          imageUrl: "",
+        };
+      }
+      if (entry && typeof entry === "object") {
+        const e = entry as Partial<QuestionEntry>;
+        return {
+          question: e.question ?? "",
+          answer: e.answer ?? "",
+          simplifiedAnswer: e.simplifiedAnswer ?? "",
+          keyWords: e.keyWords ?? [],
+          options: e.options ?? [],
+          imageUrl: e.imageUrl ?? "",
+        };
+      }
+      return {
+        question: "",
+        answer: "",
+        simplifiedAnswer: "",
+        keyWords: [],
+        options: [],
+        imageUrl: "",
+      };
+    });
+  };
+
   const startEdit = async (id: string) => {
     setError("");
     // Fetch the single pack so we get its linked images (the list payload
@@ -194,7 +235,9 @@ export default function ContentPackManager() {
         cache: "no-store",
       });
       if (res.ok) {
-        setEditData((await res.json()) as ContentPack);
+        const pack = (await res.json()) as ContentPack;
+        pack.questions = normaliseQuestions(pack.questions);
+        setEditData(pack);
         setEditingId(id);
         return;
       }
@@ -203,7 +246,10 @@ export default function ContentPackManager() {
     }
     const pack = packs.find((p) => p.id === id);
     if (pack) {
-      setEditData({ ...pack });
+      setEditData({
+        ...pack,
+        questions: normaliseQuestions(pack.questions),
+      });
       setEditingId(id);
     }
   };
@@ -278,8 +324,19 @@ export default function ContentPackManager() {
       });
 
       if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to save");
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          details?: { fieldErrors?: Record<string, string[]> };
+        };
+        const base = data.error || "Failed to save";
+        const fe = data.details?.fieldErrors;
+        const extras = fe
+          ? Object.entries(fe)
+              .filter(([, v]) => v && v.length)
+              .map(([k, v]) => `${k}: ${v.join(", ")}`)
+              .join(" · ")
+          : "";
+        throw new Error(extras ? `${base} — ${extras}` : base);
       }
 
       setEditingId(null);

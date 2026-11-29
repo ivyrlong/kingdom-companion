@@ -382,7 +382,18 @@ export async function createOrReplaceDailyText(
         scriptures: packScriptures as unknown as Prisma.InputJsonValue,
         keyPeople: extracted.keyPeople,
         themes: extracted.themes,
-        questions: extracted.questions,
+        // Wrap each extracted question into the shared QuestionEntry
+        // shape so the admin edit endpoint can PATCH this pack with the
+        // same schema it uses for Watchtower / OCLM packs.
+        questions: extracted.questions.map((q) => ({
+          question: q,
+          answer: "",
+          simplifiedAnswer: "",
+          keyWords: [],
+          options: [],
+          imageUrl: "",
+          references: [],
+        })),
         keyPhrases: extracted.keyPhrases,
       },
     });

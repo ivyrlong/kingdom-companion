@@ -24,19 +24,25 @@ export const referenceSchema = z.object({
   scriptureRef: z.string().optional(),
 });
 
-export const questionSchema = z.object({
-  question: z.string(),
-  answer: z.string().default(""),
-  // Watchtower study: kid-level answer + comment-building word bank +
-  // an optional per-question picture for the Little Ones reveal.
-  simplifiedAnswer: z.string().default(""),
-  keyWords: z.array(z.string()).default([]),
-  options: z.array(z.string()).default([]),
-  imageUrl: z.string().default(""),
-  // WOL import: section subheading + outgoing reference links.
-  subheading: z.string().optional(),
-  references: z.array(referenceSchema).default([]),
-});
+// Tolerate legacy DAILY_TEXT packs whose `questions` column was written
+// as a bare string[] before the shape was aligned with Watchtower / OCLM.
+// A string folds into { question: <s> } and the other defaults fill in.
+export const questionSchema = z.preprocess(
+  (v) => (typeof v === "string" ? { question: v } : v),
+  z.object({
+    question: z.string(),
+    answer: z.string().default(""),
+    // Watchtower study: kid-level answer + comment-building word bank +
+    // an optional per-question picture for the Little Ones reveal.
+    simplifiedAnswer: z.string().default(""),
+    keyWords: z.array(z.string()).default([]),
+    options: z.array(z.string()).default([]),
+    imageUrl: z.string().default(""),
+    // WOL import: section subheading + outgoing reference links.
+    subheading: z.string().optional(),
+    references: z.array(referenceSchema).default([]),
+  }),
+);
 
 /**
  * OCLM workbook part — one row in the meeting agenda.
