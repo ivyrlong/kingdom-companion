@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import type { WorkbookSection, WorkbookPart } from "@/components/WorkbookPanel";
 
 /* ── Recently-edited packs (per-admin, localStorage) ────────────────── */
@@ -35,35 +35,66 @@ function writeRecent(list: RecentPackEntry[]) {
   }
 }
 
-/* ── Date matching for jump-to-date ─────────────────────────────────── */
+/* ── Pack → week placement ──────────────────────────────────────────── */
 
-/**
- * The jump box takes a YYYY-MM-DD string and returns the pack to focus.
- * Matches in this order:
- *   1. Pack whose `date` is this exact calendar day (daily texts).
- *   2. Pack whose linked meeting week contains this day (Mon–Sun).
- *   3. Pack whose `createdAt` falls on this day (hand-made packs with
- *      no explicit date).
- * Ignoring time zones on purpose — dates are stored at UTC midnight
- * and the admin always picks a calendar day, not a moment.
- */
-function toISODay(d: string | Date | null | undefined): string | null {
-  if (!d) return null;
-  const date = typeof d === "string" ? new Date(d) : d;
-  if (Number.isNaN(date.getTime())) return null;
-  const y = date.getUTCFullYear();
-  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(date.getUTCDate()).padStart(2, "0");
+/** Snap any UTC date to the Monday of its Mon–Sun week. */
+function startOfMonday(d: Date): Date {
+  const date = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+  );
+  const dow = date.getUTCDay(); // 0=Sun … 6=Sat
+  const delta = dow === 0 ? -6 : 1 - dow;
+  date.setUTCDate(date.getUTCDate() + delta);
+  return date;
+}
+
+function toISODay(d: Date): string {
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
 
-function weekRangeContains(weekOf: string | Date, iso: string): boolean {
-  const start = typeof weekOf === "string" ? new Date(weekOf) : weekOf;
-  if (Number.isNaN(start.getTime())) return false;
-  const end = new Date(start);
-  end.setUTCDate(end.getUTCDate() + 6);
-  const target = new Date(`${iso}T00:00:00Z`);
-  return target >= start && target <= end;
+const MONTHS: Record<string, number> = {
+  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+  jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+};
+// "APRIL 13-19", "April 6-12", "Apr. 6", "May 4" — first month+day wins.
+const MONTH_DAY_RX = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})/i;
+
+/**
+ * Where does this pack live in the calendar? Priority:
+ *   1. `date`                  — daily-text packs
+ *   2. `meetingWeek.weekOf`    — WT / OCLM packs explicitly linked
+ *   3. First "<Month> <day>" in `title` + createdAt's year — WT / OCLM
+ *      packs that weren't linked (their titles encode the week, e.g.
+ *      "APRIL 13-19" or "Study Article 12 — April 6-12").
+ *   4. `createdAt`             — fallback so every pack still appears.
+ * Always returns the Monday of that week so grouping is stable.
+ */
+function packWeekStart(p: {
+  date?: string | null;
+  meetingWeek?: { weekOf: string } | null;
+  title: string;
+  createdAt: string;
+}): Date {
+  if (p.date) {
+    const d = new Date(p.date);
+    if (!Number.isNaN(d.getTime())) return startOfMonday(d);
+  }
+  if (p.meetingWeek?.weekOf) {
+    const d = new Date(p.meetingWeek.weekOf);
+    if (!Number.isNaN(d.getTime())) return startOfMonday(d);
+  }
+  const m = MONTH_DAY_RX.exec(p.title);
+  if (m) {
+    const month = MONTHS[m[1].slice(0, 3).toLowerCase()];
+    const day = parseInt(m[2], 10);
+    const year = new Date(p.createdAt).getUTCFullYear();
+    const d = new Date(Date.UTC(year, month, day));
+    if (!Number.isNaN(d.getTime())) return startOfMonday(d);
+  }
+  return startOfMonday(new Date(p.createdAt));
 }
 
 /* ── Types ──────────────────────────────────────────────────────────── */
@@ -166,14 +197,13 @@ export default function ContentPackManager() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [filterContext, setFilterContext] = useState<string>("All");
-  // Jump-to-date + recently-edited navigation. Highlighted id drives a
-  // one-shot flash on the row the admin jumped to; recents are seeded
-  // from localStorage so they survive page reloads.
-  const [jumpDate, setJumpDate] = useState<string>("");
-  const [jumpMsg, setJumpMsg] = useState<string>("");
-  const [highlightId, setHighlightId] = useState<string | null>(null);
+  // Year / week drill-down: top row of year chips, second row of
+  // Monday-anchored week chips in the selected year. Null week = show
+  // the whole year. Defaults are picked after packs load so they land
+  // on the current week when possible (see effect below).
+  const [selectedYear, setSelectedYear] = useState<number | null>(null);
+  const [selectedWeekIso, setSelectedWeekIso] = useState<string | null>(null);
   const [recent, setRecent] = useState<RecentPackEntry[]>([]);
-  const listRef = useRef<HTMLDivElement | null>(null);
   const [imagesPack, setImagesPack] = useState<{
     id: string;
     title: string;
@@ -231,51 +261,48 @@ export default function ContentPackManager() {
     writeRecent([]);
   };
 
-  /* ── Jump to a pack by date ─────────────────────────────────────── */
+  /* ── Year / week drill-down derivations ─────────────────────────── */
 
-  const handleJump = (iso: string) => {
-    setJumpDate(iso);
-    setJumpMsg("");
-    if (!iso) return;
+  // packId → Monday of that pack's week. One pass per packs change;
+  // every derived list reads from this map instead of re-parsing dates.
+  const packWeekMap = useMemo(() => {
+    const m = new Map<string, Date>();
+    for (const p of packs) m.set(p.id, packWeekStart(p));
+    return m;
+  }, [packs]);
 
-    // Prefer the pack whose own `date` matches; fall back to a meeting
-    // week whose Mon–Sun window contains the chosen day; last resort
-    // is matching on createdAt so older hand-rolled packs still find.
-    const byDate = packs.find((p) => toISODay(p.date ?? null) === iso);
-    const byWeek =
-      byDate ||
-      packs.find((p) =>
-        p.meetingWeek ? weekRangeContains(p.meetingWeek.weekOf, iso) : false,
-      );
-    const match =
-      byWeek || packs.find((p) => toISODay(p.createdAt) === iso);
+  // Years that actually have packs, newest first.
+  const years = useMemo(() => {
+    const s = new Set<number>();
+    for (const d of packWeekMap.values()) s.add(d.getUTCFullYear());
+    return [...s].sort((a, b) => b - a);
+  }, [packWeekMap]);
 
-    if (!match) {
-      setJumpMsg(`No pack found for ${iso}.`);
-      return;
+  // Mondays in the selected year that have at least one pack.
+  const weeksInSelectedYear = useMemo(() => {
+    if (selectedYear === null) return [] as string[];
+    const s = new Set<string>();
+    for (const d of packWeekMap.values()) {
+      if (d.getUTCFullYear() === selectedYear) s.add(toISODay(d));
     }
+    return [...s].sort(); // ascending Monday → Monday
+  }, [selectedYear, packWeekMap]);
 
-    // Ensure the pack is visible even if a context filter is hiding it.
-    if (filterContext !== "All" && match.context !== filterContext) {
-      setFilterContext("All");
-    }
-
-    setHighlightId(match.id);
-    // Defer the scroll a tick so the filter change (if any) has rendered.
-    setTimeout(() => {
-      const row = listRef.current?.querySelector(
-        `[data-pack-id="${match.id}"]`,
-      );
-      if (row && "scrollIntoView" in row) {
-        (row as HTMLElement).scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
-      }
-    }, 50);
-    // Drop the highlight after it has had its moment.
-    setTimeout(() => setHighlightId(null), 2200);
-  };
+  // Default on first load: current year + current week if either exists;
+  // otherwise newest year, "all weeks". Runs once after packs arrive.
+  useEffect(() => {
+    if (selectedYear !== null || years.length === 0) return;
+    const now = new Date();
+    const thisYear = now.getUTCFullYear();
+    const thisMondayIso = toISODay(startOfMonday(now));
+    const year = years.includes(thisYear) ? thisYear : years[0];
+    setSelectedYear(year);
+    const hasThisWeek = [...packWeekMap.values()].some(
+      (d) =>
+        d.getUTCFullYear() === year && toISODay(d) === thisMondayIso,
+    );
+    if (hasThisWeek) setSelectedWeekIso(thisMondayIso);
+  }, [years, packWeekMap, selectedYear]);
 
   /* ── Delete ──────────────────────────────────────────────────────── */
 
@@ -507,10 +534,25 @@ export default function ContentPackManager() {
 
   /* ── Filter ──────────────────────────────────────────────────────── */
 
-  const filtered =
-    filterContext === "All"
-      ? packs
-      : packs.filter((p) => p.context === filterContext);
+  // Context tabs filter WITHIN the selected week; the week nav decides
+  // which packs are eligible in the first place. Sorted newest-first
+  // within a week so the daily text for the latest day shows at top.
+  const filtered = useMemo(() => {
+    let out = packs;
+    if (filterContext !== "All") {
+      out = out.filter((p) => p.context === filterContext);
+    }
+    if (selectedYear !== null) {
+      out = out.filter((p) => {
+        const d = packWeekMap.get(p.id);
+        if (!d) return false;
+        if (d.getUTCFullYear() !== selectedYear) return false;
+        if (selectedWeekIso && toISODay(d) !== selectedWeekIso) return false;
+        return true;
+      });
+    }
+    return out;
+  }, [packs, filterContext, selectedYear, selectedWeekIso, packWeekMap]);
 
   /* ── Edit panel ──────────────────────────────────────────────────── */
 
@@ -589,35 +631,81 @@ export default function ContentPackManager() {
         </div>
       )}
 
-      {/* Jump to date — fastest path for the 365 daily-text rows */}
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
-          Jump to date:
-        </label>
-        <input
-          type="date"
-          value={jumpDate}
-          onChange={(e) => handleJump(e.target.value)}
-          className="px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-coral-500"
-        />
-        {jumpDate && (
-          <button
-            onClick={() => {
-              setJumpDate("");
-              setJumpMsg("");
-              setHighlightId(null);
-            }}
-            className="text-xs text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
-          >
-            Clear
-          </button>
-        )}
-        {jumpMsg && (
-          <span className="text-xs text-amber-600 dark:text-amber-400">
-            {jumpMsg}
-          </span>
-        )}
-      </div>
+      {/* Year → week drill-down. Hidden until packs load; years row is
+          hidden when there's only one year (the second row is enough). */}
+      {years.length > 0 && (
+        <div className="space-y-2">
+          {years.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs uppercase tracking-wide font-semibold text-zinc-500 dark:text-zinc-400 mr-1">
+                Year
+              </span>
+              {years.map((y) => (
+                <button
+                  key={y}
+                  onClick={() => {
+                    setSelectedYear(y);
+                    setSelectedWeekIso(null);
+                  }}
+                  className={`px-3 py-1 rounded-md text-sm font-medium transition ${
+                    selectedYear === y
+                      ? "bg-coral-600 text-white shadow-sm"
+                      : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                  }`}
+                >
+                  {y}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {selectedYear !== null && weeksInSelectedYear.length > 0 && (
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs uppercase tracking-wide font-semibold text-zinc-500 dark:text-zinc-400">
+                  Week of ({selectedYear})
+                </span>
+                <button
+                  onClick={() => setSelectedWeekIso(null)}
+                  className={`text-xs ${
+                    selectedWeekIso === null
+                      ? "text-zinc-400 cursor-default"
+                      : "text-coral-600 dark:text-coral-400 hover:underline"
+                  }`}
+                  disabled={selectedWeekIso === null}
+                >
+                  {selectedWeekIso === null
+                    ? "Showing all weeks"
+                    : `Show all weeks in ${selectedYear}`}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {weeksInSelectedYear.map((iso) => {
+                  const d = new Date(`${iso}T00:00:00Z`);
+                  const label = d.toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    timeZone: "UTC",
+                  });
+                  return (
+                    <button
+                      key={iso}
+                      onClick={() => setSelectedWeekIso(iso)}
+                      className={`px-2.5 py-1 rounded text-xs font-medium transition ${
+                        selectedWeekIso === iso
+                          ? "bg-coral-600 text-white shadow-sm"
+                          : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Filter tabs */}
       <div className="flex gap-1 bg-zinc-100 dark:bg-zinc-800 rounded-lg p-1 w-fit flex-wrap">
@@ -668,20 +756,24 @@ export default function ContentPackManager() {
           <p className="text-zinc-500 dark:text-zinc-400">
             {packs.length === 0
               ? "No content packs yet."
-              : "No packs in this category."}
+              : selectedWeekIso
+                ? `No ${filterContext === "All" ? "" : filterContext.replace("_", " ").toLowerCase() + " "}packs for the week of ${new Date(
+                    `${selectedWeekIso}T00:00:00Z`,
+                  ).toLocaleDateString("en-US", {
+                    month: "long",
+                    day: "numeric",
+                    year: "numeric",
+                    timeZone: "UTC",
+                  })}.`
+                : "No packs in this category."}
           </p>
         </div>
       ) : (
-        <div className="space-y-3" ref={listRef}>
+        <div className="space-y-3">
           {filtered.map((pack) => (
             <div
               key={pack.id}
-              data-pack-id={pack.id}
-              className={`bg-white dark:bg-zinc-900 rounded-xl border p-4 transition ${
-                highlightId === pack.id
-                  ? "border-coral-500 dark:border-coral-400 ring-2 ring-coral-300 dark:ring-coral-700 shadow-md"
-                  : "border-zinc-200 dark:border-zinc-800 hover:border-coral-300 dark:hover:border-coral-700"
-              }`}
+              className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 hover:border-coral-300 dark:hover:border-coral-700 transition"
             >
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1 min-w-0">
