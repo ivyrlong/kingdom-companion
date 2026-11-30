@@ -1,7 +1,70 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import type { WorkbookSection, WorkbookPart } from "@/components/WorkbookPanel";
+
+/* ── Recently-edited packs (per-admin, localStorage) ────────────────── */
+
+const RECENT_KEY = "kc:admin:recent-packs";
+const RECENT_LIMIT = 5;
+
+interface RecentPackEntry {
+  id: string;
+  title: string;
+  context: string;
+  source: string;
+  editedAt: string; // ISO
+}
+
+function readRecent(): RecentPackEntry[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as RecentPackEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRecent(list: RecentPackEntry[]) {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  } catch {
+    // quota / private window — recent is a nice-to-have, never fatal
+  }
+}
+
+/* ── Date matching for jump-to-date ─────────────────────────────────── */
+
+/**
+ * The jump box takes a YYYY-MM-DD string and returns the pack to focus.
+ * Matches in this order:
+ *   1. Pack whose `date` is this exact calendar day (daily texts).
+ *   2. Pack whose linked meeting week contains this day (Mon–Sun).
+ *   3. Pack whose `createdAt` falls on this day (hand-made packs with
+ *      no explicit date).
+ * Ignoring time zones on purpose — dates are stored at UTC midnight
+ * and the admin always picks a calendar day, not a moment.
+ */
+function toISODay(d: string | Date | null | undefined): string | null {
+  if (!d) return null;
+  const date = typeof d === "string" ? new Date(d) : d;
+  if (Number.isNaN(date.getTime())) return null;
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function weekRangeContains(weekOf: string | Date, iso: string): boolean {
+  const start = typeof weekOf === "string" ? new Date(weekOf) : weekOf;
+  if (Number.isNaN(start.getTime())) return false;
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 6);
+  const target = new Date(`${iso}T00:00:00Z`);
+  return target >= start && target <= end;
+}
 
 /* ── Types ──────────────────────────────────────────────────────────── */
 
@@ -52,6 +115,8 @@ interface ContentPack {
   // here fall back to legacy comment / simplifiedComment on render.
   commentByTier?: CommentByTier | null;
   createdAt: string;
+  updatedAt?: string;
+  date?: string | null;
   meetingWeek?: { id: string; weekOf: string; title: string } | null;
   // Pictures linked to this pack (via the Images button). Loaded when the
   // single pack is fetched for editing; powers the per-question picker.
@@ -101,6 +166,14 @@ export default function ContentPackManager() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [filterContext, setFilterContext] = useState<string>("All");
+  // Jump-to-date + recently-edited navigation. Highlighted id drives a
+  // one-shot flash on the row the admin jumped to; recents are seeded
+  // from localStorage so they survive page reloads.
+  const [jumpDate, setJumpDate] = useState<string>("");
+  const [jumpMsg, setJumpMsg] = useState<string>("");
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [recent, setRecent] = useState<RecentPackEntry[]>([]);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [imagesPack, setImagesPack] = useState<{
     id: string;
     title: string;
@@ -130,6 +203,80 @@ export default function ContentPackManager() {
     fetchPacks();
   }, [fetchPacks]);
 
+  useEffect(() => {
+    setRecent(readRecent());
+  }, []);
+
+  /* ── Record a pack open in the "recently edited" strip ──────────── */
+
+  const recordRecent = useCallback((pack: ContentPack) => {
+    setRecent((prev) => {
+      const next: RecentPackEntry[] = [
+        {
+          id: pack.id,
+          title: pack.title,
+          context: pack.context,
+          source: pack.source,
+          editedAt: new Date().toISOString(),
+        },
+        ...prev.filter((p) => p.id !== pack.id),
+      ].slice(0, RECENT_LIMIT);
+      writeRecent(next);
+      return next;
+    });
+  }, []);
+
+  const clearRecent = () => {
+    setRecent([]);
+    writeRecent([]);
+  };
+
+  /* ── Jump to a pack by date ─────────────────────────────────────── */
+
+  const handleJump = (iso: string) => {
+    setJumpDate(iso);
+    setJumpMsg("");
+    if (!iso) return;
+
+    // Prefer the pack whose own `date` matches; fall back to a meeting
+    // week whose Mon–Sun window contains the chosen day; last resort
+    // is matching on createdAt so older hand-rolled packs still find.
+    const byDate = packs.find((p) => toISODay(p.date ?? null) === iso);
+    const byWeek =
+      byDate ||
+      packs.find((p) =>
+        p.meetingWeek ? weekRangeContains(p.meetingWeek.weekOf, iso) : false,
+      );
+    const match =
+      byWeek || packs.find((p) => toISODay(p.createdAt) === iso);
+
+    if (!match) {
+      setJumpMsg(`No pack found for ${iso}.`);
+      return;
+    }
+
+    // Ensure the pack is visible even if a context filter is hiding it.
+    if (filterContext !== "All" && match.context !== filterContext) {
+      setFilterContext("All");
+    }
+
+    setHighlightId(match.id);
+    // Defer the scroll a tick so the filter change (if any) has rendered.
+    setTimeout(() => {
+      const row = listRef.current?.querySelector(
+        `[data-pack-id="${match.id}"]`,
+      );
+      if (row && "scrollIntoView" in row) {
+        (row as HTMLElement).scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }
+    }, 50);
+    // Drop the highlight after it has had its moment.
+    setTimeout(() => setHighlightId(null), 2200);
+  };
+
   /* ── Delete ──────────────────────────────────────────────────────── */
 
   const handleDelete = async (id: string, title: string) => {
@@ -150,6 +297,13 @@ export default function ContentPackManager() {
           setEditingId(null);
           setEditData(null);
         }
+        // Drop the pack from the recents strip so a deleted entry
+        // doesn't linger as a dead-link chip.
+        setRecent((prev) => {
+          const next = prev.filter((p) => p.id !== id);
+          writeRecent(next);
+          return next;
+        });
         return;
       }
       // Surface server error rather than silently failing — previously
@@ -239,6 +393,7 @@ export default function ContentPackManager() {
         pack.questions = normaliseQuestions(pack.questions);
         setEditData(pack);
         setEditingId(id);
+        recordRecent(pack);
         return;
       }
     } catch {
@@ -251,6 +406,7 @@ export default function ContentPackManager() {
         questions: normaliseQuestions(pack.questions),
       });
       setEditingId(id);
+      recordRecent(pack);
     }
   };
 
@@ -393,6 +549,76 @@ export default function ContentPackManager() {
           )}
         </div>
       )}
+      {/* Recently edited — one-tap return to packs the admin was in */}
+      {recent.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <p className="text-xs uppercase tracking-wide font-semibold text-zinc-500 dark:text-zinc-400">
+              Recently edited
+            </p>
+            <button
+              onClick={clearRecent}
+              className="text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {recent
+              // Only show chips whose pack still exists in the current list;
+              // avoids dead-links after deletes from another tab.
+              .filter((r) => packs.some((p) => p.id === r.id))
+              .map((r) => (
+                <button
+                  key={r.id}
+                  onClick={() => startEdit(r.id)}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-coral-300 dark:hover:border-coral-700 text-sm transition max-w-xs"
+                  title={`${r.title} — ${sourceLabel(r.source)}`}
+                >
+                  <span
+                    className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${contextColor(r.context)}`}
+                  >
+                    {r.context.replace("_", " ")}
+                  </span>
+                  <span className="truncate text-zinc-800 dark:text-zinc-200">
+                    {r.title}
+                  </span>
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* Jump to date — fastest path for the 365 daily-text rows */}
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+          Jump to date:
+        </label>
+        <input
+          type="date"
+          value={jumpDate}
+          onChange={(e) => handleJump(e.target.value)}
+          className="px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-coral-500"
+        />
+        {jumpDate && (
+          <button
+            onClick={() => {
+              setJumpDate("");
+              setJumpMsg("");
+              setHighlightId(null);
+            }}
+            className="text-xs text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+          >
+            Clear
+          </button>
+        )}
+        {jumpMsg && (
+          <span className="text-xs text-amber-600 dark:text-amber-400">
+            {jumpMsg}
+          </span>
+        )}
+      </div>
+
       {/* Filter tabs */}
       <div className="flex gap-1 bg-zinc-100 dark:bg-zinc-800 rounded-lg p-1 w-fit flex-wrap">
         {["All", "MEETING_PREP", "MEETING_LIVE", "DAILY", "EVERGREEN"].map(
@@ -446,11 +672,16 @@ export default function ContentPackManager() {
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-3" ref={listRef}>
           {filtered.map((pack) => (
             <div
               key={pack.id}
-              className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 hover:border-coral-300 dark:hover:border-coral-700 transition"
+              data-pack-id={pack.id}
+              className={`bg-white dark:bg-zinc-900 rounded-xl border p-4 transition ${
+                highlightId === pack.id
+                  ? "border-coral-500 dark:border-coral-400 ring-2 ring-coral-300 dark:ring-coral-700 shadow-md"
+                  : "border-zinc-200 dark:border-zinc-800 hover:border-coral-300 dark:hover:border-coral-700"
+              }`}
             >
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1 min-w-0">
