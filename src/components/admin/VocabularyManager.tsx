@@ -21,6 +21,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import VocabularySortHelper from "./VocabularySortHelper";
 
 interface Category {
   id: string;
@@ -62,6 +63,7 @@ export default function VocabularyManager() {
   const [bulkCategory, setBulkCategory] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [sortOpen, setSortOpen] = useState(false);
 
   const loadCategories = useCallback(async () => {
     try {
@@ -203,7 +205,7 @@ export default function VocabularyManager() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
-      <div className="flex items-baseline justify-between mb-6">
+      <div className="flex items-baseline justify-between mb-6 gap-4">
         <div>
           <h1 className="text-3xl font-bold text-zinc-900 dark:text-zinc-50">
             Vocabulary Catalog
@@ -212,7 +214,27 @@ export default function VocabularyManager() {
             Sort, categorise, and prune the shared word + phrase catalog.
           </p>
         </div>
+        <button
+          onClick={() => setSortOpen(true)}
+          className="shrink-0 px-3 py-1.5 text-sm bg-sky-100 dark:bg-sky-900/40 hover:bg-sky-200 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 rounded-lg"
+          title="Build a copy-paste prompt that asks ChatGPT / Claude to tag terms with the catalog's categories, then paste the response back and review before applying."
+        >
+          ✨ AI sort help
+        </button>
       </div>
+
+      {sortOpen && (
+        <VocabularySortHelper
+          categories={categories}
+          currentFilter={filter}
+          onClose={() => setSortOpen(false)}
+          onApplied={(msg) => {
+            setMessage(msg);
+            void loadCategories();
+            void loadTerms();
+          }}
+        />
+      )}
 
       {(message || error) && (
         <div className="space-y-2 mb-4">
