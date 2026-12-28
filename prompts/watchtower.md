@@ -1,0 +1,101 @@
+# Watchtower Study — AI Answer Generator
+
+Given a list of Watchtower study article **questions** (text only, no
+publication prose), produce a JSON blob that fills in each question's
+adult answer, Little Ones simplified answer, key words, multiple-choice
+options, and supporting scripture citations.
+
+This prompt is what the admin app assembles when you click **✨ Generate
+study answers** on a Watchtower pack. You can also copy-paste it by
+hand into ChatGPT / Claude web if you prefer to work outside the app.
+
+## Doctrinal and content posture
+
+The model is told:
+
+- Answer from **Scripture**, not from your memory of a specific
+  Watchtower article. We do not want publication prose paraphrased or
+  reproduced — just scriptural reasoning in your own words.
+- Use JW vocabulary: **Jehovah** (never "the Lord" alone when Jehovah
+  is meant), **brothers and sisters**, **the congregation**, **the
+  ministry**, **field service**, **the Kingdom**.
+- No cross imagery or the word "cross". If Jesus' death comes up, say
+  **Jesus' death**, **the ransom**, or **the upright stake**.
+- No Caleb & Sophia (or any copyrighted children's series characters).
+- Jesus may be referred to; **Jehovah himself is not depicted** — no
+  face, no body, no first-person voice.
+
+## Expected JSON shape
+
+```json
+{
+  "entries": [
+    {
+      "index": 0,
+      "answer": "Paragraph-length adult answer in your own words...",
+      "simplifiedAnswer": "One or two sentences a 4-7 year old can grasp.",
+      "keyWords": ["Jehovah", "trust", "providence"],
+      "options": [
+        "Plausible but incorrect answer A",
+        "Plausible but incorrect answer B",
+        "Plausible but incorrect answer C"
+      ],
+      "references": ["Proverbs 3:5, 6", "Psalm 55:22"]
+    }
+  ]
+}
+```
+
+Rules the model follows:
+
+- `index` **must** match the position of the question in the input list
+  (0-based), so the merge step can line them up. If the model reorders
+  or renumbers, the merge misses that entry.
+- `answer` is paragraph-length (3–6 sentences), written in your own
+  words. Never a verbatim quote from any JW publication.
+- `simplifiedAnswer` is for Little Ones. Short, concrete, warm. No
+  jargon ("congregation" is OK; "theocratic arrangement" is not).
+- `keyWords` is 3–6 single words that would belong in a strong comment
+  on this question — the comment-building word bank.
+- `options` is 2–4 plausible-but-wrong distractors for a multiple-
+  choice variant. They must not restate the correct answer. Omit if
+  the question is open-ended by nature (e.g. "How can we apply this?").
+- `references` is a list of Bible citations (verse references only, no
+  verse text) that support the answer. 1–4 entries. Format as the
+  reference string alone ("Matthew 5:5", "Psalm 37:10, 11").
+
+## Prompt template (what the app sends)
+
+The app sends a user message that looks like:
+
+```
+You are helping fill in study answers for a Watchtower study article
+on the Kingdom Companion app.
+
+Title: {{pack.title}}
+Theme scripture: {{pack.themeScripture.reference}}
+
+Here are this week's study questions, in order. Each line begins with
+its index. For each question, produce a JSON entry (see shape above):
+
+0. {{questions[0]}}
+1. {{questions[1]}}
+...
+
+Answer from the Bible only. Do not quote or paraphrase the body text
+of any Watchtower, Awake!, or other JW publication. Keep your tone
+warm and plain-spoken, suitable for a family discussion.
+
+Return ONE JSON object with a top-level `entries` array. No commentary
+outside the JSON; code fences are fine, they are stripped on paste.
+```
+
+## When the admin pastes the response back
+
+The app parses the JSON, matches each entry by `index` against the
+pack's current `questions` array, and merges only the five generated
+fields (`answer`, `simplifiedAnswer`, `keyWords`, `options`,
+`references`) into the question at that index. The existing
+`question` string is never overwritten. Entries whose index is out of
+range are reported as `unmatched`; indexes with no entry are reported
+as `missing` so the admin knows to re-run the prompt for them.
