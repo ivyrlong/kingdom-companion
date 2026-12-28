@@ -64,12 +64,22 @@ Rules — follow all of them:
 - No Caleb & Sophia or any other copyrighted children's series characters.
 - Jesus may be named; Jehovah himself is not depicted — no face, no body, no first-person voice.
 
+We serve three audience tiers for each question. Hit all three:
+  • adult  → the "answer" field
+  • youth  → the "options" array (3 alternate CORRECT phrasings; detail below)
+  • little one (4-7 yrs) → the "simplifiedAnswer" field
+
 For EACH question, output:
 - "index": number — MUST match the question's index above (0-based).
 - "answer": string — paragraph-length (3-6 sentences) adult answer in your own words. Warm, plain-spoken, suitable for a family discussion.
 - "simplifiedAnswer": string — 1-2 sentences for a 4-7 year old. Short, concrete, no jargon.
 - "keyWords": string[] — 3-6 single words that belong in a strong comment on this question (a comment-building word bank).
-- "options": string[] — 2-4 plausible-but-wrong distractors for a multiple-choice variant. Each must be different from the correct answer. Omit (empty array) for open-ended questions.
+- "options": string[] — EXACTLY 3 alternate CORRECT answers for youth-level users (NOT wrong distractors — every option must be right). These help kids and teens learn to answer in their own words instead of reading the paragraph verbatim. Shape by question type:
+    • Multi-part question ("What questions will we consider?"): each option = one of the sub-points. If the paragraph has fewer than 3 sub-points, make the extra option(s) a paraphrased combination plus why those questions matter.
+    • Question with several valid lessons from one paragraph: each option = one distinct correct lesson.
+    • Question with a single answer: each option = a different way to phrase that same answer.
+  When it fits naturally, one of the three options should cite or allude to a scripture (e.g. "Trust Jehovah fully, as Proverbs 3:5, 6 encourages.").
+  Every option is a good, meeting-acceptable answer. None are wrong.
 - "references": string[] — 1-4 Bible citations supporting the answer, e.g. ["Proverbs 3:5, 6", "Psalm 55:22"]. REFERENCES ONLY — do not include verse text.
 
 Return ONE JSON object with a top-level "entries" array, one object per question, in the same index order. No commentary outside the JSON; code fences are fine (they are stripped on paste).
@@ -82,7 +92,7 @@ Expected shape:
       "answer": "...",
       "simplifiedAnswer": "...",
       "keyWords": ["..."],
-      "options": ["...", "..."],
+      "options": ["correct phrasing A", "correct phrasing B", "correct phrasing C"],
       "references": ["Matthew 5:5"]
     }
   ]

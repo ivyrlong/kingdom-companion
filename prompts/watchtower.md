@@ -36,9 +36,9 @@ The model is told:
       "simplifiedAnswer": "One or two sentences a 4-7 year old can grasp.",
       "keyWords": ["Jehovah", "trust", "providence"],
       "options": [
-        "Plausible but incorrect answer A",
-        "Plausible but incorrect answer B",
-        "Plausible but incorrect answer C"
+        "Correct phrasing A — a valid youth-level answer in different words",
+        "Correct phrasing B — another valid answer or sub-point",
+        "Correct phrasing C — e.g. one that cites a scripture when it fits"
       ],
       "references": ["Proverbs 3:5, 6", "Psalm 55:22"]
     }
@@ -57,9 +57,19 @@ Rules the model follows:
   jargon ("congregation" is OK; "theocratic arrangement" is not).
 - `keyWords` is 3–6 single words that would belong in a strong comment
   on this question — the comment-building word bank.
-- `options` is 2–4 plausible-but-wrong distractors for a multiple-
-  choice variant. They must not restate the correct answer. Omit if
-  the question is open-ended by nature (e.g. "How can we apply this?").
+- `options` is **exactly 3 alternate CORRECT answers for youth-level
+  users** — never wrong distractors. Every option must be a valid,
+  meeting-acceptable answer. Shape by question type:
+  - Multi-part question ("What questions will we consider?") → each
+    option = one of the sub-points (paraphrased combination if the
+    paragraph has fewer than 3 sub-points).
+  - Several valid lessons from one paragraph → each option = one
+    distinct correct lesson.
+  - Single answer → each option = a different way to phrase the same
+    answer.
+  When it fits naturally, one option should cite or allude to a
+  scripture. The audience model is three-tier: adult → `answer`,
+  youth → `options`, little one → `simplifiedAnswer`.
 - `references` is a list of Bible citations (verse references only, no
   verse text) that support the answer. 1–4 entries. Format as the
   reference string alone ("Matthew 5:5", "Psalm 37:10, 11").
