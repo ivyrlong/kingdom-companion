@@ -95,7 +95,7 @@ function Landing({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <SourceCard
           label="New Watchtower"
-          description="Paste a WOL study URL, get the AI prompt, paste back the JSON — pack created with study answers filled in."
+          description="Paste one study URL or upload a whole monthly EPUB. Either way: one AI prompt, one JSON paste, packs created with answers filled in."
           accent="violet"
           onClick={() => openMode("watchtower")}
         />
