@@ -504,10 +504,10 @@ export default function WatchtowerStudyPanel(
         <h2 className="text-xl font-bold text-zinc-900 dark:text-zinc-50">
           {kind === "oclm"
             ? isLittle
-              ? "Life &amp; Ministry Story Time"
+              ? "Life & Ministry Story Time"
               : live
-                ? "Your Life &amp; Ministry comments"
-                : "Life &amp; Ministry Study"
+                ? "Your Life & Ministry comments"
+                : "Life & Ministry Study"
             : isLittle
               ? "Watchtower Story Time"
               : live
