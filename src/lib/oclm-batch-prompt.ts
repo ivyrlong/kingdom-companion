@@ -33,7 +33,7 @@ const ITEM_RULES: Record<OclmItemKind, string> = {
     "Rewrite as: 'What might you say in this scenario?' The `options[]` must be THREE DIFFERENT opening lines a child or teen could use in that scenario, keyed to the scenario tag. `simplifiedAnswer` is the little-ones version (one sentence, a friendly opener). `answer` is a paragraph walking through the ideal conversation arc for the scenario.",
   livingSubQuestion:
     "The item text is already a discussion question. Answer it at three tiers.",
-  cbs: "Produce THREE review questions covering the paragraph assignment. Each one is its own JSON entry (same item key, distinct entryIdx 0/1/2). For each, answer from the Bible and from the general theme named in the assignment — you cannot quote the book's prose, only its ideas.",
+  cbs: "The attached reference prose IS the paragraph assignment — the actual words of the gwt / wcg / other-book paragraphs the family will study together. Read it carefully and produce THREE review questions, each one tied to a DIFFERENT paragraph or section of the attached prose (don't let all three target paragraph 1; spread across the whole assignment, and include the box/sidebar when one is attached). Each question is its own JSON entry (same item key, distinct entryIdx 0/1/2). Answers paraphrase the point the paragraph actually makes — NEVER a generic review of the Bible book's overall theme. If the prose says Ezekiel's commission was given in 613 B.C.E., the question must be about *that specific point*, not 'what can we learn from Ezekiel's example?'. Still don't quote the prose back verbatim — paraphrase and cite the Bible verses the paragraph points to.",
 };
 
 function describeItem(item: OclmItem): string {
