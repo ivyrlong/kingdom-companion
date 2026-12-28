@@ -257,19 +257,27 @@ function trimExtPubRef(raw: string): string {
  *  questions; the AI's job becomes answering each at three tiers,
  *  not inventing review Qs from scratch.
  *
- *  Heuristic: anchor on a label (`N.` or `N-M.`) that sits at a
- *  sentence boundary (start-of-prose, or preceded by `.` / `?` /
- *  `!` / `)`) and is followed by a capital letter. Slice between
- *  consecutive labels, then take up to the first `?` (preferred —
+ *  Heuristic: loose anchor on any whitespace before a label (`N.`
+ *  or `N-M.`) followed by a capital letter — the strict
+ *  sentence-boundary anchor missed real paragraph breaks where the
+ *  previous paragraph body ended without `.`/`?` (e.g.
+ *  "…the book of Ezekiel 3. What details…"). To offset that
+ *  looseness, labels are filtered through the citation's own
+ *  paragraph range (`¶1-6` → labels must be in [1, 6]) so stray
+ *  mid-prose numbers don't slip through.
+ *
+ *  Each label's region is sliced to the next label (or 500 chars
+ *  cap). The question is then up to the first `?` — preferred,
  *  catches context-plus-question lines like "Uriah was a Hittite.
- *  So why was he part of David's army?") or the first full sentence
- *  as a fallback (for imperative prompts like "Describe the
- *  occasion of sheepshearing"). */
+ *  So why was he part of David's army?" — or the first full sentence
+ *  as a fallback for imperative prompts ("Describe the occasion of
+ *  sheepshearing"). */
 function extractEmbeddedStudyQuestions(
   prose: string,
+  citation: string,
 ): Array<{ label: string; question: string }> {
   const body = prose.replace(/^\s*\*\*\*[^*]+\*\*\*\s*/, "");
-  const anchor = /(?:^|[.?!)]\s+)(\d+(?:-\d+)?)\.\s+(?=[A-Z])/g;
+  const anchor = /(?:^|\s)(\d+(?:-\d+)?)\.\s+(?=[A-Z])/g;
   const hits: Array<{ index: number; labelEnd: number; label: string }> = [];
   let m: RegExpExecArray | null;
   while ((m = anchor.exec(body)) !== null) {
@@ -279,20 +287,40 @@ function extractEmbeddedStudyQuestions(
       label: m[1],
     });
   }
-  return hits.map((h, i) => {
-    const sliceEnd = Math.min(
-      i + 1 < hits.length ? hits[i + 1].index : body.length,
-      h.labelEnd + 500,
-    );
-    const region = body.slice(h.labelEnd, sliceEnd);
-    const qMatch = region.match(/^([^?]{10,500}?\?)/);
-    if (qMatch) return { label: h.label, question: qMatch[1].trim() };
-    const impMatch = region.match(/^([^.!]{10,500}[.!])/);
-    return {
-      label: h.label,
-      question: (impMatch ? impMatch[1] : region.slice(0, 200)).trim(),
-    };
-  });
+  // Parse the citation's ¶range (e.g., "gwt book 26 ¶1-6",
+  // "boxes 26-B and 26-C ¶4-7"). If present, restrict labels to
+  // that range — this filters stray mid-prose numbers that happen
+  // to be followed by ". Capital…".
+  const rangeMatch = /¶(\d+)(?:[-–](\d+))?/.exec(citation);
+  const [min, max] = rangeMatch
+    ? [
+        parseInt(rangeMatch[1], 10),
+        parseInt(rangeMatch[2] ?? rangeMatch[1], 10),
+      ]
+    : [null, null];
+  const labelInRange = (label: string) => {
+    if (min === null || max === null) return true;
+    const parts = label.split("-").map((s) => parseInt(s, 10));
+    const low = parts[0];
+    const high = parts[parts.length - 1];
+    return low >= min && high <= max;
+  };
+  return hits
+    .filter((h) => labelInRange(h.label))
+    .map((h, i, filtered) => {
+      const sliceEnd = Math.min(
+        i + 1 < filtered.length ? filtered[i + 1].index : body.length,
+        h.labelEnd + 500,
+      );
+      const region = body.slice(h.labelEnd, sliceEnd);
+      const qMatch = region.match(/^([^?]{10,500}?\?)/);
+      if (qMatch) return { label: h.label, question: qMatch[1].trim() };
+      const impMatch = region.match(/^([^.!]{10,500}[.!])/);
+      return {
+        label: h.label,
+        question: (impMatch ? impMatch[1] : region.slice(0, 200)).trim(),
+      };
+    });
 }
 
 /** Extract the pcitationN fragment from a workbook anchor's href, or
@@ -402,7 +430,7 @@ function parseWeekPage(
       const id = anchorToCitationId(r.anchorHref);
       const prose = id ? referenceProseById[id] : undefined;
       if (!prose) return { citation: r.citation };
-      const embedded = extractEmbeddedStudyQuestions(prose);
+      const embedded = extractEmbeddedStudyQuestions(prose, r.citation);
       return embedded.length > 0
         ? { citation: r.citation, prose, embeddedQuestions: embedded }
         : { citation: r.citation, prose };
