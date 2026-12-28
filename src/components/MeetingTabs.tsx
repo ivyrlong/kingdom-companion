@@ -68,6 +68,7 @@ export default function MeetingTabs({
   weekLabel,
   study,
   workbook,
+  oclmStudy,
 }: {
   prep: GameCard[];
   live: GameCard[];
@@ -75,6 +76,10 @@ export default function MeetingTabs({
   weekLabel: string;
   study?: StudyData | null;
   workbook?: WorkbookData | null;
+  /** OCLM pack built as a question/answer pack (EPUB batch flow) —
+   *  rendered via the study panel instead of the agenda-shaped
+   *  WorkbookPanel. Takes precedence over `workbook` when set. */
+  oclmStudy?: StudyData | null;
 }) {
   const router = useRouter();
 
@@ -82,7 +87,7 @@ export default function MeetingTabs({
   const hasWatchtower =
     !!study || all.some((c) => cardMeeting(c) === "WATCHTOWER");
   const hasOclm =
-    !!workbook || all.some((c) => cardMeeting(c) === "OCLM");
+    !!workbook || !!oclmStudy || all.some((c) => cardMeeting(c) === "OCLM");
   // Land on whichever meeting actually has content; if both, default to the
   // weekend meeting (it carries the study panel).
   const [meeting, setMeeting] = useState<MeetingKey>(
@@ -98,7 +103,10 @@ export default function MeetingTabs({
   // is happening.
   const meetingGames = [...byMeeting(prep), ...byMeeting(live)];
   const showStudy = meeting === "WATCHTOWER" && !!study;
-  const showWorkbook = meeting === "OCLM" && !!workbook;
+  // Question-driven OCLM (EPUB flow) uses the study panel; legacy
+  // agenda OCLM (URL flow) still uses WorkbookPanel.
+  const showOclmStudy = meeting === "OCLM" && !!oclmStudy;
+  const showWorkbook = meeting === "OCLM" && !oclmStudy && !!workbook;
   const meetingLabel = MEETINGS.find((m) => m.key === meeting)?.label ?? "";
 
   const navigateWeek = (direction: -1 | 1) => {
@@ -175,8 +183,24 @@ export default function MeetingTabs({
         />
       )}
 
-      {/* OCLM workbook — midweek meeting only. Panel self-manages the
-          study ↔ live mode with its own Save / Edit toggle. */}
+      {/* OCLM (EPUB flow) — midweek meeting rendered as a Q&A study
+          panel. Same component the Watchtower weekend uses, so the
+          study↔live toggle, saves and per-tier rendering come free. */}
+      {showOclmStudy && oclmStudy && (
+        <WatchtowerStudyPanel
+          ageGroup={oclmStudy.ageGroup}
+          packId={oclmStudy.packId}
+          title={oclmStudy.title}
+          imageUrl={oclmStudy.imageUrl}
+          questions={oclmStudy.questions}
+          scriptures={oclmStudy.scriptures}
+          savedResponses={oclmStudy.savedResponses}
+          attribution={oclmStudy.attribution}
+          sourceUrl={oclmStudy.sourceUrl}
+        />
+      )}
+
+      {/* OCLM workbook (legacy URL flow) — midweek meeting agenda. */}
       {showWorkbook && workbook && (
         <WorkbookPanel
           ageGroup={workbook.ageGroup}
@@ -203,7 +227,7 @@ export default function MeetingTabs({
         ) : (
           <div className="text-center py-12">
             <p className="text-zinc-500 dark:text-zinc-400 text-lg">
-              No {meetingLabel} content for this week yet. An admin needs to add this week's content.
+              No {meetingLabel} content for this week yet. An admin needs to add this week&apos;s content.
             </p>
           </div>
         )

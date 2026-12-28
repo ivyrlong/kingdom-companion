@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import WatchtowerFromUrlModal from "./WatchtowerFromUrlModal";
-import NewOclmFlow from "./NewOclmFlow";
+import NewOclmEpubFlow from "./NewOclmEpubFlow";
 import DailyTextEpub from "./DailyTextEpub";
 
 /**
@@ -47,7 +47,7 @@ export default function CreateContentLanding() {
   }
 
   if (mode === "oclm") {
-    return <NewOclmFlow onBack={() => setMode("landing")} />;
+    return <NewOclmEpubFlow onBack={() => setMode("landing")} />;
   }
 
   if (mode === "daily") {
@@ -101,7 +101,7 @@ function Landing({
         />
         <SourceCard
           label="New Life & Ministry"
-          description="Paste a WOL workbook-week URL. The whole agenda imports automatically; one click to save."
+          description="Upload the bi-monthly workbook EPUB. Pick weeks and batch size; AI fills three-tier answers for every question, gem, meditation, ministry opener and CBS review."
           accent="sky"
           onClick={() => openMode("oclm")}
         />

@@ -137,7 +137,53 @@ export default async function MeetingPage({
     };
   }
 
-  const workbook = oclmPack
+  // OCLM pack built via the EPUB batch flow: has questions[], no
+  // meaningful sections[]. Render through the study panel just like
+  // a Watchtower pack, so children get the same three-tier Q&A view.
+  const oclmHasQuestions =
+    oclmPack &&
+    Array.isArray(oclmPack.questions) &&
+    (oclmPack.questions as unknown as unknown[]).length > 0;
+  const oclmHasSections =
+    oclmPack &&
+    Array.isArray(oclmPack.sections) &&
+    (oclmPack.sections as unknown as unknown[]).length > 0;
+  let oclmStudy: typeof study = null;
+  if (oclmPack && oclmHasQuestions && !oclmHasSections) {
+    const userId = session?.user?.id;
+    const responses = userId
+      ? await prisma.dailyResponse.findMany({
+          where: { userId, contentPackId: oclmPack.id },
+        })
+      : [];
+    const savedResponses: Record<number, SavedStudyResponse> = {};
+    for (const r of responses) {
+      savedResponses[r.questionIndex] = {
+        response: r.response,
+        data: (r.data as SavedStudyResponse["data"]) ?? null,
+      };
+    }
+    oclmStudy = {
+      ageGroup: userAgeGroup,
+      packId: oclmPack.id,
+      title: oclmPack.title,
+      imageUrl: null,
+      questions: Array.isArray(oclmPack.questions)
+        ? (oclmPack.questions as unknown as StudyQuestion[])
+        : [],
+      scriptures: Array.isArray(oclmPack.scriptures)
+        ? (oclmPack.scriptures as unknown as Array<{
+            reference: string;
+            text: string;
+          }>)
+        : [],
+      savedResponses,
+      attribution: oclmPack.attribution ?? null,
+      sourceUrl: oclmPack.sourceUrl ?? null,
+    };
+  }
+
+  const workbook = oclmPack && !oclmStudy
     ? {
         ageGroup: userAgeGroup,
         packId: oclmPack.id,
@@ -176,6 +222,7 @@ export default async function MeetingPage({
         weekLabel={label}
         study={study}
         workbook={workbook}
+        oclmStudy={oclmStudy}
       />
     </div>
   );
