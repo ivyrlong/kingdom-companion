@@ -7,91 +7,125 @@ import Link from "next/link";
 
 export const metadata = { title: "Admin Dashboard | Kingdom Companion" };
 
+/** Monday of the current UTC week, as an unambiguous day boundary. */
+function thisWeekBounds() {
+  const now = new Date();
+  const dow = now.getUTCDay(); // 0=Sun … 6=Sat
+  const delta = dow === 0 ? -6 : 1 - dow;
+  const monday = new Date(
+    Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() + delta,
+    ),
+  );
+  const nextMonday = new Date(monday);
+  nextMonday.setUTCDate(nextMonday.getUTCDate() + 7);
+  return { monday, nextMonday };
+}
+
 export default async function AdminPage() {
   const session = await auth();
   if (!session?.user || (session.user as { role?: string }).role !== "ADMIN") {
     redirect("/");
   }
 
-  const [userCount, gameCount, sessionCount, recentSessions] =
-    await Promise.all([
-      prisma.user.count(),
-      prisma.game.count(),
-      prisma.gameSession.count(),
-      prisma.gameSession.findMany({
-        take: 20,
-        orderBy: { startedAt: "desc" },
-        include: { user: true, game: true },
-      }),
-    ]);
+  const { monday, nextMonday } = thisWeekBounds();
 
-  const gameStats = await prisma.gameSession.groupBy({
-    by: ["gameId"],
-    _count: { id: true },
-    _avg: { score: true },
-    orderBy: { _count: { id: "desc" } },
-  });
+  const [
+    userCount,
+    gameCount,
+    sessionCount,
+    recentSessions,
+    thisWeekDaily,
+    thisWeekMeeting,
+    games,
+    gameStats,
+  ] = await Promise.all([
+    prisma.user.count(),
+    prisma.game.count(),
+    prisma.gameSession.count(),
+    prisma.gameSession.findMany({
+      take: 20,
+      orderBy: { startedAt: "desc" },
+      include: { user: true, game: true },
+    }),
+    prisma.contentPack.count({
+      where: { source: "DAILY_TEXT", date: { gte: monday, lt: nextMonday } },
+    }),
+    prisma.contentPack.findMany({
+      where: {
+        source: { in: ["WATCHTOWER", "OCLM"] },
+        OR: [
+          { date: { gte: monday, lt: nextMonday } },
+          { meetingWeek: { weekOf: { gte: monday, lt: nextMonday } } },
+        ],
+      },
+      select: { id: true, title: true, source: true },
+      take: 5,
+    }),
+    prisma.game.findMany(),
+    prisma.gameSession.groupBy({
+      by: ["gameId"],
+      _count: { id: true },
+      _avg: { score: true },
+      orderBy: { _count: { id: "desc" } },
+    }),
+  ]);
 
-  const games = await prisma.game.findMany();
   const gameMap = new Map(games.map((g) => [g.id, g]));
+
+  const weekLabel = `${monday.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  })} – ${new Date(nextMonday.getTime() - 86_400_000).toLocaleDateString(
+    "en-US",
+    { month: "short", day: "numeric", timeZone: "UTC" },
+  )}`;
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
-      <div className="flex items-center justify-between mb-8">
-        <h1 className="text-3xl font-bold text-zinc-900 dark:text-zinc-50">
-          Admin Dashboard
-        </h1>
-        <div className="flex gap-3">
+      <h1 className="text-3xl font-bold text-zinc-900 dark:text-zinc-50 mb-8">
+        Admin Dashboard
+      </h1>
+
+      {/* This week — one-click entry to the most common daily task */}
+      <section className="mb-8">
+        <div className="bg-gradient-to-br from-coral-50 to-peach-50 dark:from-coral-900/20 dark:to-zinc-900 rounded-xl border border-coral-200 dark:border-coral-900/40 p-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs uppercase tracking-wide font-semibold text-coral-700 dark:text-coral-300">
+              This week · {weekLabel}
+            </p>
+            <p className="mt-1 text-zinc-700 dark:text-zinc-200">
+              {thisWeekDaily} daily text{thisWeekDaily === 1 ? "" : "s"}
+              {thisWeekMeeting.length > 0 && (
+                <>
+                  {" · "}
+                  {thisWeekMeeting.length} meeting pack
+                  {thisWeekMeeting.length === 1 ? "" : "s"}
+                </>
+              )}
+              {thisWeekDaily === 0 && thisWeekMeeting.length === 0 && (
+                <span className="text-zinc-500 dark:text-zinc-400">
+                  — nothing scheduled yet.
+                </span>
+              )}
+            </p>
+            {thisWeekMeeting.length > 0 && (
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                {thisWeekMeeting.map((p) => p.title).join(" · ")}
+              </p>
+            )}
+          </div>
           <Link
             href="/admin/content"
-            className="px-4 py-2 bg-coral-600 hover:bg-coral-700 text-white text-sm font-medium rounded-lg transition"
+            className="shrink-0 px-4 py-2 bg-coral-600 hover:bg-coral-700 text-white text-sm font-medium rounded-lg transition"
           >
-            Content Manager
-          </Link>
-          <Link
-            href="/admin/images"
-            className="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-sm font-medium rounded-lg transition"
-          >
-            Images
-          </Link>
-          <Link
-            href="/admin/encyclopedia"
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-lg transition"
-          >
-            Encyclopedia
-          </Link>
-          <Link
-            href="/admin/vocabulary"
-            className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium rounded-lg transition"
-          >
-            Vocabulary
-          </Link>
-          <Link
-            href="/admin/games"
-            className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium rounded-lg transition"
-          >
-            Game Images
-          </Link>
-          <Link
-            href="/admin/stickers"
-            className="px-4 py-2 bg-pink-600 hover:bg-pink-700 text-white text-sm font-medium rounded-lg transition"
-          >
-            Stickers
-          </Link>
-          <Link
-            href="/admin/scenes"
-            className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium rounded-lg transition"
-          >
-            Scenes
-          </Link>
-          <Link
-            href="/admin/daily-responses"
-            className="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-sm font-medium rounded-lg transition"
-          >
-            Daily Responses
+            Open content packs →
           </Link>
         </div>
-      </div>
+      </section>
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 mb-8">
