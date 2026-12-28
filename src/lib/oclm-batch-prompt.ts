@@ -42,15 +42,22 @@ function describeItem(item: OclmItem): string {
   const refs = citations.length
     ? `  refs: ${citations.join(" | ")}`
     : "";
-  // Embedded publication questions (CBS mostly) — surface these on
-  // their own line so the AI sees exactly which questions to answer
-  // and in what order. entryIdx must match position here.
-  const embedded = item.references.flatMap((r) =>
-    (r.embeddedQuestions ?? []).map((q) => ({
-      citation: r.citation,
-      ...q,
-    })),
-  );
+  // Embedded publication questions — surface these so the AI sees
+  // exactly which questions to answer and in what order. Only the
+  // Congregation Bible Study uses this flow; other item kinds that
+  // happen to reference "appendix A" or similar lesson books (where
+  // the extractor finds 20+ bullet "truths") would otherwise balloon
+  // the prompt and confuse the AI into answering 24 side-notes
+  // instead of the one question at hand.
+  const embedded =
+    item.kind === "cbs"
+      ? item.references.flatMap((r) =>
+          (r.embeddedQuestions ?? []).map((q) => ({
+            citation: r.citation,
+            ...q,
+          })),
+        )
+      : [];
   const embeddedSection = embedded.length
     ? `\n  Embedded study questions (answer EACH as a separate entry; entryIdx 0..${embedded.length - 1} matches this order):\n${embedded
         .map(
@@ -316,9 +323,13 @@ export function applyOclmBatchResponse(
       // indexed in the same flat order they appear in the prompt.
       // When an embedded question exists at this entryIdx, override
       // the AI's `question` field with the publication's wording.
-      const embeddedFlat = item.references.flatMap(
-        (r) => r.embeddedQuestions ?? [],
-      );
+      // Gated to kind === "cbs" — other kinds would otherwise pick
+      // up stray embedded Qs from lesson-book refs (appendix A, lmd)
+      // and pin unrelated wording onto the pack's question.
+      const embeddedFlat =
+        item.kind === "cbs"
+          ? item.references.flatMap((r) => r.embeddedQuestions ?? [])
+          : [];
       const entryIdx =
         typeof e.entryIdx === "number" && e.entryIdx >= 0
           ? e.entryIdx
