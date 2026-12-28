@@ -845,15 +845,16 @@ export default function ContentPackManager() {
                   >
                     Images
                   </button>
-                  {pack.source === "OCLM" && (
-                    <button
-                      onClick={() => openInsightsModal(pack.id, pack.title)}
-                      className="px-3 py-1.5 text-sm bg-sky-100 dark:bg-sky-900/40 hover:bg-sky-200 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 rounded-lg transition"
-                      title="Get a prompt to run through ChatGPT / Claude, then paste the JSON response back in."
-                    >
-                      ✨ AI Insights
-                    </button>
-                  )}
+                  {pack.source === "OCLM" &&
+                    (pack.sections?.length ?? 0) > 0 && (
+                      <button
+                        onClick={() => openInsightsModal(pack.id, pack.title)}
+                        className="px-3 py-1.5 text-sm bg-sky-100 dark:bg-sky-900/40 hover:bg-sky-200 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 rounded-lg transition"
+                        title="Legacy per-part summaries for section-shaped OCLM packs. EPUB-flow packs are already Q&A-complete."
+                      >
+                        ✨ AI Insights
+                      </button>
+                    )}
                   <button
                     onClick={() => startEdit(pack.id)}
                     className="px-3 py-1.5 text-sm bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 rounded-lg transition"
