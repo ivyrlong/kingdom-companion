@@ -54,6 +54,23 @@ const ALWAYS_LIVE_GAMES = new Set([
 ]);
 
 /**
+ * Monday of the week containing `d`, UTC midnight. `MeetingWeek.weekOf`
+ * is unique per Monday, so every call for the same study week lands on
+ * the same key regardless of what day-of-week the caller passed in.
+ */
+function mondayOf(d: Date): Date {
+  const dow = d.getUTCDay();
+  const delta = dow === 0 ? -6 : 1 - dow;
+  return new Date(
+    Date.UTC(
+      d.getUTCFullYear(),
+      d.getUTCMonth(),
+      d.getUTCDate() + delta,
+    ),
+  );
+}
+
+/**
  * OCLM packs synthesise listening-game phrases from the imported
  * outline (part titles + ministry scenario tags), so Meeting Bingo
  * and Tap-When-You-Hear can auto-seed without admin curation.
@@ -127,6 +144,34 @@ export async function createPackWithSideEffects(
 
   const filledScriptures = await fillScriptureTexts(prisma, data.scriptures);
 
+  // If the caller supplied a `date` on a meeting-shaped pack and did
+  // NOT already supply a `meetingWeekId`, upsert a MeetingWeek for
+  // the Monday of that week and link the pack to it. This is what
+  // the user-facing `/meeting` page filters on (not pack.date), so
+  // without the linkage the pack never shows up for members.
+  let meetingWeekId = data.meetingWeekId || null;
+  if (
+    !meetingWeekId &&
+    data.date &&
+    (data.source === "WATCHTOWER" || data.source === "OCLM")
+  ) {
+    const monday = mondayOf(data.date);
+    const week = await prisma.meetingWeek.upsert({
+      where: { weekOf: monday },
+      update: {},
+      create: {
+        weekOf: monday,
+        title: `Week of ${monday.toLocaleDateString("en-US", {
+          month: "long",
+          day: "numeric",
+          year: "numeric",
+          timeZone: "UTC",
+        })}`,
+      },
+    });
+    meetingWeekId = week.id;
+  }
+
   const contentPack = await prisma.contentPack.create({
     data: {
       title: data.title,
@@ -139,7 +184,7 @@ export async function createPackWithSideEffects(
       themes: data.themes,
       questions: data.questions as Prisma.InputJsonValue,
       keyPhrases: data.keyPhrases,
-      meetingWeekId: data.meetingWeekId || null,
+      meetingWeekId,
       issueLabel: data.issueLabel,
       articleNumber: data.articleNumber,
       themeScripture: data.themeScripture,
