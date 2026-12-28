@@ -29,6 +29,15 @@ The model is told:
 
 ```json
 {
+  "vocabulary": ["conscience", "endurance", "Jehovah"],
+  "scriptures": ["Eph. 5:17", "Rom. 2:14, 15", "Prov. 3:5, 6"],
+  "keyPeople": ["Paul", "David"],
+  "themes": ["conscience", "decision-making"],
+  "keyPhrases": [
+    "train your conscience",
+    "listen to Jehovah's voice",
+    "Jehovah's standards protect our heart"
+  ],
   "entries": [
     {
       "index": 0,
@@ -45,6 +54,14 @@ The model is told:
   ]
 }
 ```
+
+Top-level arrays feed the family games on a pack. Minimums to unlock each game:
+
+- `vocabulary` — 8-15 letters-only words; feeds word-search (≥5), hangman (≥5), crossword (≥4).
+- `scriptures` — 6-10 Bible refs (reference only, no text); feeds scripture-memory-match and name-that-scripture (≥4 each).
+- `keyPeople` — 3-8 Bible-record people; feeds who-am-i (≥3). Never store modern brothers/sisters.
+- `themes` — 3-6 short tags; drives filtering, no game minimum.
+- `keyPhrases` — **≥12** phrases a friend or child might actually say when commenting; feeds **meeting-bingo (≥9)**, **cryptogram (≥3)**, **tap-when-you-hear (≥5)**. Letters/spaces/apostrophes/hyphens only — no numbers, no citations, no negatives; at least 3 phrases 20-60 chars for cryptogram fit.
 
 Rules the model follows:
 

@@ -8,7 +8,11 @@
  * applier splits the pasted JSON back into per-article updates.
  */
 
-import { applyPastedResponse } from "./watchtower-prompt";
+import {
+  applyPastedResponse,
+  extractPackMetadata,
+  type AiPackMetadata,
+} from "./watchtower-prompt";
 
 export interface BatchArticleInput {
   /** 0-based position in the EPUB's article list — used in matching. */
@@ -63,13 +67,36 @@ For EACH question, output:
   Every option is a good, meeting-acceptable answer. None are wrong.
 - "references": string[] — 1-4 Bible citations supporting the answer, e.g. ["Proverbs 3:5, 6", "Psalm 55:22"]. REFERENCES ONLY — do not include verse text.
 
-Return ONE JSON object with a top-level "articles" array, one object per article, each with its own "entries" array. No commentary outside the JSON; code fences are fine (they are stripped on paste).
+Also produce, FOR EACH ARTICLE, these top-level arrays that feed the family games:
+
+- "vocabulary": string[] — 8-15 single words drawn from this article's subject matter. Letters only, 4-12 chars each, no spaces. Mix proper nouns (Bible names, places) with concept nouns ("conscience", "endurance", "ransom"). Feeds word-search, hangman and crossword (needs ≥5).
+- "scriptures": string[] — 6-10 Bible citations the article uses (reference only, e.g. "Prov. 3:5, 6"), INCLUDING the theme scripture for that article. Mix Hebrew and Greek Scriptures. Feeds scripture-memory-match and name-that-scripture (needs ≥4).
+- "keyPeople": string[] — 3-8 names of Bible characters or clearly-named Bible-record people the article discusses. Simple name strings, no description. Feeds who-am-i (needs ≥3). DO NOT include modern brothers/sisters named in the article (privacy; also no Caleb & Sophia or other copyrighted characters).
+- "themes": string[] — 3-6 short theme tags for this article. Single words or two-word phrases.
+- "keyPhrases": string[] — AT LEAST 12 phrases a friend or child might actually say when commenting on this article at a Watchtower meeting. Power meeting-bingo (needs ≥9), cryptogram (needs ≥3), and tap-when-you-hear (needs ≥5). Rules every phrase must follow:
+    • Short and memorable (3-8 words typical). At least 3 phrases per article should be 20-60 characters so they make a good cryptogram.
+    • Letters, spaces, apostrophes, and hyphens only — NO numbers, NO scripture references, NO bracketed citations.
+    • Each phrase stands alone as a true, meeting-acceptable statement. Nothing negative or warning-shaped.
+    • Mix article-specific phrasing with general meeting phrasing you'd hear at any Watchtower ("trust Jehovah", "the good news").
+    • No duplicate phrasings within an article; no phrases that embed another phrase in the same list.
+
+Return ONE JSON object with a top-level "articles" array. Each article gets its own vocabulary / scriptures / keyPeople / themes / keyPhrases arrays plus its own "entries" array. No commentary outside the JSON; code fences are fine (they are stripped on paste).
 
 Expected shape:
 {
   "articles": [
     {
       "article": 0,
+      "vocabulary": ["conscience", "endurance", "..."],
+      "scriptures": ["Eph. 5:17", "Rom. 2:14, 15", "..."],
+      "keyPeople": ["Paul", "David", "..."],
+      "themes": ["conscience", "decision-making", "..."],
+      "keyPhrases": [
+        "train your conscience",
+        "listen to Jehovah's voice",
+        "Jehovah's standards protect our heart",
+        "..."
+      ],
       "entries": [
         {
           "index": 0,
@@ -81,7 +108,7 @@ Expected shape:
         }
       ]
     },
-    { "article": 1, "entries": [ ... ] }
+    { "article": 1, "vocabulary": [...], "scriptures": [...], "keyPeople": [...], "themes": [...], "keyPhrases": [...], "entries": [ ... ] }
   ]
 }`;
 }
@@ -119,7 +146,7 @@ function extractJson(raw: string): unknown {
   throw new Error("JSON object is unterminated.");
 }
 
-export interface BatchArticleResult {
+export interface BatchArticleResult extends AiPackMetadata {
   articleIndex: number;
   title: string;
   /**
@@ -147,6 +174,14 @@ export interface BatchArticleResult {
   unmatched: number[];
 }
 
+const EMPTY_METADATA: AiPackMetadata = {
+  vocabulary: [],
+  scriptures: [],
+  keyPeople: [],
+  themes: [],
+  keyPhrases: [],
+};
+
 /**
  * Apply the pasted batch response to the article inputs. Returns one
  * result row per article, whether or not the AI covered it — a missing
@@ -157,10 +192,7 @@ export function applyBatchResponse(
   rawResponse: string,
 ): BatchArticleResult[] {
   const parsed = extractJson(rawResponse) as {
-    articles?: Array<{
-      article?: number;
-      entries?: unknown;
-    }>;
+    articles?: unknown[];
   };
   if (!parsed || !Array.isArray(parsed.articles)) {
     throw new Error(
@@ -169,25 +201,28 @@ export function applyBatchResponse(
   }
 
   // Index the response's article slots by their claimed `article` id
-  // so we can match even if the AI reorders them.
-  const byArticle = new Map<number, unknown>();
+  // so we can match even if the AI reorders them. Keep the whole
+  // per-article object around (not just entries) so per-article
+  // metadata (vocabulary, scriptures, …) survives the lookup.
+  const byArticle = new Map<number, Record<string, unknown>>();
   for (const a of parsed.articles) {
     if (
       a &&
       typeof a === "object" &&
-      typeof a.article === "number" &&
-      Array.isArray(a.entries)
+      typeof (a as { article?: unknown }).article === "number" &&
+      Array.isArray((a as { entries?: unknown }).entries)
     ) {
-      // First valid instance wins on duplicates.
-      if (!byArticle.has(a.article)) byArticle.set(a.article, a.entries);
+      const obj = a as Record<string, unknown>;
+      const id = obj.article as number;
+      if (!byArticle.has(id)) byArticle.set(id, obj);
     }
   }
 
   const results: BatchArticleResult[] = [];
   for (const article of articles) {
-    const entries = byArticle.get(article.index);
+    const match = byArticle.get(article.index);
     const existing = article.questions.map((q) => ({ question: q }));
-    if (!entries) {
+    if (!match) {
       results.push({
         articleIndex: article.index,
         title: article.title,
@@ -195,15 +230,18 @@ export function applyBatchResponse(
         matched: 0,
         missing: existing.map((_, i) => i),
         unmatched: [],
+        ...EMPTY_METADATA,
       });
       continue;
     }
 
     // Reuse the single-article applier by wrapping entries as a
     // { entries } envelope string and feeding it through its
-    // JSON parser. Keeps the merge rules in ONE place.
-    const singleBlob = JSON.stringify({ entries });
+    // JSON parser. Keeps the merge rules in ONE place. Per-article
+    // metadata is extracted separately from the same object.
+    const singleBlob = JSON.stringify({ entries: match.entries });
     const single = applyPastedResponse(existing, singleBlob);
+    const metadata = extractPackMetadata(match);
     results.push({
       articleIndex: article.index,
       title: article.title,
@@ -211,6 +249,7 @@ export function applyBatchResponse(
       matched: single.matched,
       missing: single.missing,
       unmatched: single.unmatched,
+      ...metadata,
     });
   }
   return results;

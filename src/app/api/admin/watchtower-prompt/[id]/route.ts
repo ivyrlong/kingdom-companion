@@ -139,11 +139,65 @@ export async function POST(
     );
   }
 
+  // Union game-fit metadata with whatever the pack already holds, so
+  // re-prompting an older pack adds the new fields without erasing
+  // anything an admin may have hand-curated.
+  const pack = loaded.pack;
+  const unionStr = (existing: unknown, incoming: string[]): string[] => {
+    const base = Array.isArray(existing)
+      ? (existing as unknown[]).filter((s): s is string => typeof s === "string")
+      : [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const s of [...base, ...incoming]) {
+      const k = s.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(s);
+      }
+    }
+    return out;
+  };
+  const unionScriptures = (
+    existing: unknown,
+    incoming: Array<{ reference: string; text: string }>,
+  ) => {
+    const base = Array.isArray(existing)
+      ? (existing as Array<{ reference?: unknown; text?: unknown }>).filter(
+          (x) =>
+            x &&
+            typeof x === "object" &&
+            typeof x.reference === "string",
+        ).map((x) => ({
+          reference: x.reference as string,
+          text: typeof x.text === "string" ? x.text : "",
+        }))
+      : [];
+    const seen = new Set<string>();
+    const out: Array<{ reference: string; text: string }> = [];
+    for (const s of [...base, ...incoming]) {
+      const k = s.reference.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(s);
+      }
+    }
+    return out;
+  };
+
   await prisma.contentPack.update({
     where: { id },
     data: {
       questions:
         result.updatedQuestions as unknown as Prisma.InputJsonValue,
+      vocabulary: unionStr(pack.vocabulary, result.vocabulary),
+      scriptures: unionScriptures(
+        pack.scriptures,
+        result.scriptures,
+      ) as unknown as Prisma.InputJsonValue,
+      keyPeople: unionStr(pack.keyPeople, result.keyPeople),
+      themes: unionStr(pack.themes, result.themes),
+      keyPhrases: unionStr(pack.keyPhrases, result.keyPhrases),
     },
   });
 
@@ -151,5 +205,10 @@ export async function POST(
     matched: result.matched,
     missing: result.missing,
     unmatched: result.unmatched,
+    vocabulary: result.vocabulary.length,
+    scriptures: result.scriptures.length,
+    keyPeople: result.keyPeople.length,
+    themes: result.themes.length,
+    keyPhrases: result.keyPhrases.length,
   });
 }

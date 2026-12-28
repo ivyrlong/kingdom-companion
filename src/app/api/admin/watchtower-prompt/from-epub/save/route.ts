@@ -116,18 +116,31 @@ export async function POST(req: Request) {
     const title = article.title;
     const date = article.weekOfIso ? new Date(article.weekOfIso) : undefined;
 
+    // Make sure the theme scripture is included in the game-side
+    // scripture pool even when the AI forgot to repeat it.
+    const scriptures = [...r.scriptures];
+    if (
+      article.themeReference &&
+      !scriptures.some(
+        (s) =>
+          s.reference.toLowerCase() === article.themeReference!.toLowerCase(),
+      )
+    ) {
+      scriptures.unshift({ reference: article.themeReference, text: "" });
+    }
+
     try {
       const created = await createPackWithSideEffects(prisma, {
         title,
         source: "WATCHTOWER",
         context: "MEETING_PREP",
         date,
-        vocabulary: [],
-        scriptures: [],
-        keyPeople: [],
-        themes: [],
+        vocabulary: r.vocabulary,
+        scriptures,
+        keyPeople: r.keyPeople,
+        themes: r.themes,
         questions: r.updatedQuestions,
-        keyPhrases: [],
+        keyPhrases: r.keyPhrases,
         themeScripture: article.themeReference
           ? { reference: article.themeReference }
           : undefined,

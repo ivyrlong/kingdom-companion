@@ -82,10 +82,33 @@ For EACH question, output:
   Every option is a good, meeting-acceptable answer. None are wrong.
 - "references": string[] — 1-4 Bible citations supporting the answer, e.g. ["Proverbs 3:5, 6", "Psalm 55:22"]. REFERENCES ONLY — do not include verse text.
 
-Return ONE JSON object with a top-level "entries" array, one object per question, in the same index order. No commentary outside the JSON; code fences are fine (they are stripped on paste).
+Also produce TOP-LEVEL arrays that feed the family games. These are per-article, not per-question:
+
+- "vocabulary": string[] — 8-15 single words from the article's subject matter. Letters only, 4-12 chars each, no spaces. Mix proper nouns (Bible names, places) with concept nouns ("conscience", "endurance", "ransom"). These feed word-search, hangman and crossword (needs ≥5).
+- "scriptures": string[] — 6-10 Bible citations the article uses (reference only, e.g. "Prov. 3:5, 6"), INCLUDING the theme scripture above. Mix Hebrew and Greek Scriptures. These feed scripture-memory-match and name-that-scripture (needs ≥4).
+- "keyPeople": string[] — 3-8 names of Bible characters or clearly-named Bible-record people the article discusses (David, Ruth, Paul, Jesus, Jehovah, etc.). Simple name strings, no description. Feeds who-am-i (needs ≥3). DO NOT include modern brothers/sisters named in the article (privacy; also no Caleb & Sophia or other copyrighted characters).
+- "themes": string[] — 3-6 short theme tags for this article ("trust", "obedience", "ministry", "friendship"). Single words or two-word phrases. No game minimum, but they drive filtering across the app.
+- "keyPhrases": string[] — AT LEAST 12 phrases a friend or child might actually say when commenting on this article at a Watchtower meeting. These power meeting-bingo (needs ≥9), cryptogram (needs ≥3), and tap-when-you-hear (needs ≥5). Rules every phrase must follow:
+    • Short and memorable (3-8 words typical). At least 3 phrases should be 20-60 characters so they make a good cryptogram.
+    • Letters, spaces, apostrophes, and hyphens only — NO numbers, NO scripture references, NO bracketed citations.
+    • Each phrase stands alone as a true, meeting-acceptable statement. Nothing negative or warning-shaped.
+    • Mix article-specific phrasing ("train your conscience") with general meeting phrasing you'd hear at any Watchtower ("trust Jehovah", "the good news").
+    • No duplicate phrasings; no phrases that embed another phrase in the list.
+
+Return ONE JSON object with these top-level fields plus an "entries" array (one entry per question, same index order). No commentary outside the JSON; code fences are fine (they are stripped on paste).
 
 Expected shape:
 {
+  "vocabulary": ["conscience", "endurance", "Jehovah", "..."],
+  "scriptures": ["Eph. 5:17", "Rom. 2:14, 15", "..."],
+  "keyPeople": ["Paul", "David", "..."],
+  "themes": ["conscience", "decision-making", "..."],
+  "keyPhrases": [
+    "train your conscience",
+    "listen to Jehovah's voice",
+    "Jehovah's standards protect our heart",
+    "..."
+  ],
   "entries": [
     {
       "index": 0,
@@ -163,13 +186,65 @@ interface ExistingQuestion {
   }>;
 }
 
-export interface ApplyResult {
+export interface AiPackMetadata {
+  /** Dedup-cased lists for feeding createPackWithSideEffects. Empty
+   *  arrays when the model omitted them. */
+  vocabulary: string[];
+  scriptures: Array<{ reference: string; text: string }>;
+  keyPeople: string[];
+  themes: string[];
+  keyPhrases: string[];
+}
+
+export interface ApplyResult extends AiPackMetadata {
   updatedQuestions: ExistingQuestion[];
   matched: number;
   /** Indexes the pack has but the response didn't fill in. */
   missing: number[];
   /** Indexes the response referenced that the pack doesn't have. */
   unmatched: number[];
+}
+
+/** Letters + hyphen only, 3-24 chars — vocabulary/keyPeople sanity. */
+const SIMPLE_WORD_RX = /^[A-Za-z][A-Za-z\u2019'’\-\s]{1,30}$/;
+
+/** Letters, spaces, apostrophes, hyphens — meeting-bingo phrase rule. */
+const KEY_PHRASE_RX = /^[A-Za-z][A-Za-z\u2019'’\-\s]+$/;
+
+/** Dedup a string[] case-insensitively while preserving first-seen case. */
+function dedup(arr: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const s of arr) {
+    const k = s.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+export function extractPackMetadata(parsed: unknown): AiPackMetadata {
+  const p = (parsed && typeof parsed === "object" ? parsed : {}) as Record<
+    string,
+    unknown
+  >;
+  const vocabulary = dedup(
+    toStrArr(p.vocabulary).filter((w) => SIMPLE_WORD_RX.test(w)),
+  );
+  const scriptures = dedup(toStrArr(p.scriptures)).map((r) => ({
+    reference: r,
+    text: "",
+  }));
+  const keyPeople = dedup(
+    toStrArr(p.keyPeople).filter((w) => SIMPLE_WORD_RX.test(w)),
+  );
+  const themes = dedup(toStrArr(p.themes));
+  const keyPhrases = dedup(
+    toStrArr(p.keyPhrases).filter((s) => KEY_PHRASE_RX.test(s)),
+  );
+  return { vocabulary, scriptures, keyPeople, themes, keyPhrases };
 }
 
 function toStr(v: unknown): string {
@@ -199,6 +274,8 @@ export function applyPastedResponse(
       'Response JSON must have an "entries" array at the top level.',
     );
   }
+
+  const metadata = extractPackMetadata(parsed);
 
   const seen = new Set<number>();
   const unmatched: number[] = [];
@@ -244,5 +321,6 @@ export function applyPastedResponse(
     matched: seen.size,
     missing,
     unmatched,
+    ...metadata,
   };
 }

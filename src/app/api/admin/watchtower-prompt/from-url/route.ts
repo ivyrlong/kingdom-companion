@@ -130,16 +130,48 @@ export async function POST(req: Request) {
     );
   }
 
+  // Union WOL-extracted fields with the AI's game-fit additions.
+  // Importer gives us whatever the page markup reveals; the AI
+  // produces richer keyPhrases (shaped for meeting-bingo/cryptogram),
+  // vocabulary (shaped for word-search/hangman), and keyPeople.
+  const unionStr = (a: string[], b: string[]) => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const s of [...a, ...b]) {
+      const k = s.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(s);
+      }
+    }
+    return out;
+  };
+  const unionScriptures = (
+    a: Array<{ reference: string; text: string }>,
+    b: Array<{ reference: string; text: string }>,
+  ) => {
+    const seen = new Set<string>();
+    const out: Array<{ reference: string; text: string }> = [];
+    for (const s of [...a, ...b]) {
+      const k = s.reference.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(s);
+      }
+    }
+    return out;
+  };
+
   const created = await createPackWithSideEffects(prisma, {
     title: pack.title,
     source: "WATCHTOWER",
     context: "MEETING_PREP",
-    vocabulary: pack.vocabulary,
-    scriptures: pack.scriptures,
-    keyPeople: pack.keyPeople,
-    themes: pack.themes,
+    vocabulary: unionStr(pack.vocabulary, merge.vocabulary),
+    scriptures: unionScriptures(pack.scriptures, merge.scriptures),
+    keyPeople: unionStr(pack.keyPeople, merge.keyPeople),
+    themes: unionStr(pack.themes, merge.themes),
     questions: merge.updatedQuestions,
-    keyPhrases: pack.keyPhrases,
+    keyPhrases: unionStr(pack.keyPhrases, merge.keyPhrases),
     issueLabel: pack.issueLabel,
     articleNumber: pack.articleNumber,
     themeScripture: pack.themeScripture,
