@@ -926,8 +926,13 @@ function YouthQuestion({
     [q.options, q.answer, allAnswers],
   );
 
+  // Multiple choice is the default for young ones — they land on three
+  // pickable correct answers and can switch to Write my own if they
+  // want. Adults default to the free-text build mode (handled in the
+  // separate AdultQuestion component), which matches how they're used
+  // to studying.
   const [mode, setMode] = useState<"build" | "mc">(
-    saved?.data?.mode ?? "build",
+    saved?.data?.mode ?? "mc",
   );
   // The user's answer lives in a single field. For back-compat with rows
   // saved under the old chip-builder UI, fall back to `data.builtAnswer`
@@ -1069,9 +1074,18 @@ function YouthQuestion({
       return next;
     });
 
-  // In Meeting Live, fall back to the paragraph answer when nothing was
-  // prepared — so the user still has something to read aloud.
-  const liveAnswer = note.trim() || q.answer.trim();
+  // The user "has an answer" when they typed one, picked an MC option
+  // (both set `note`), or explicitly clicked "Use this as my answer"
+  // on the paragraph reveal (also sets `note`). Live mode never
+  // falls back to the paragraph answer on its own — if nothing was
+  // prepared, the panel shows "No answer prepared this week." and
+  // the reader can still tap the Show-paragraph-answer link to peek.
+  const hasChosenAnswer = !!note.trim();
+  const useParagraphAsAnswer = () => {
+    if (!hasParagraphAnswer) return;
+    setNote(q.answer);
+    setStatus("");
+  };
 
   return (
     <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5">
@@ -1085,16 +1099,18 @@ function YouthQuestion({
           )}
           {text}
         </p>
-        {/* Reveal links live next to the question in prep mode so they
-            don't visually count as a 4th MC option below. */}
-        {!live && (hasParagraphAnswer || scriptureMatches.length > 0) && (
+        {/* Reveal links are available in BOTH study and live mode, but
+            kept unobtrusive — the user has to tap to peek. The
+            paragraph answer only becomes the pack's shown answer if
+            the user clicks "Use this as my answer" inside the panel. */}
+        {(hasParagraphAnswer || scriptureMatches.length > 0) && (
           <div className="flex flex-col items-end gap-1 shrink-0 text-xs">
             {hasParagraphAnswer && (
               <button
                 onClick={() => setRevealed((r) => !r)}
                 className="font-medium text-sky-600 dark:text-sky-400 hover:underline"
               >
-                {revealed ? "Hide paragraph answer" : "Reveal paragraph answer"}
+                {revealed ? "Hide paragraph answer" : "Show paragraph answer"}
               </button>
             )}
             {scriptureMatches.map((s) => {
@@ -1113,9 +1129,10 @@ function YouthQuestion({
         )}
       </div>
 
-      {/* Revealed panels (prep only) — placed right after the header so
-          they read like an inline reference, not a separate section. */}
-      {!live && revealed && hasParagraphAnswer && (
+      {/* Peek panel (both study and live) — placed right after the
+          header so it reads like an inline reference, not a
+          separate section. */}
+      {revealed && hasParagraphAnswer && (
         <div className="mb-3 rounded-lg bg-sky-50 dark:bg-sky-900/20 border border-sky-200 dark:border-sky-800 p-3">
           <p className="text-xs font-semibold text-sky-700 dark:text-sky-300 mb-1">
             What the paragraph says
@@ -1123,6 +1140,14 @@ function YouthQuestion({
           <p className="text-sm text-zinc-800 dark:text-zinc-100 leading-relaxed whitespace-pre-wrap">
             {q.answer}
           </p>
+          {note.trim() !== q.answer.trim() && (
+            <button
+              onClick={useParagraphAsAnswer}
+              className="mt-2 text-xs font-medium px-2 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white"
+            >
+              Use this as my answer
+            </button>
+          )}
         </div>
       )}
       {!live &&
@@ -1142,20 +1167,18 @@ function YouthQuestion({
             </div>
           ))}
 
-      {/* Meeting Live: read-only recap of whatever was prepared. */}
+      {/* Meeting Live: read-only recap. No fallback to the paragraph
+          answer — if the user didn't prepare, the Show-paragraph-
+          answer link above is still available to peek. */}
       {live ? (
         <>
           <div className="rounded-lg bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 p-3">
             <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 mb-1">
-              {note.trim()
-                ? "Your prepared answer"
-                : hasParagraphAnswer
-                  ? "Paragraph answer"
-                  : "Your prepared answer"}
+              Your prepared answer
             </p>
-            {liveAnswer ? (
+            {hasChosenAnswer ? (
               <p className="text-sm text-zinc-800 dark:text-zinc-100 whitespace-pre-wrap">
-                {liveAnswer}
+                {note}
               </p>
             ) : (
               <p className="text-sm italic text-zinc-400">
@@ -1373,6 +1396,23 @@ function AdultQuestion({
 
   const { paragraph, text } = splitParagraph(q.question);
 
+  // Same "has an answer" rule as the youth panel: typed, picked, or
+  // explicitly promoted via "Use this as my answer". No live-mode
+  // fallback to the paragraph answer; the Show-paragraph-answer link
+  // stays available in both modes for a quick peek.
+  const hasChosenAnswer = !!note.trim();
+  const useParagraphAsAnswer = () => {
+    if (!hasAnswer) return;
+    setNote(q.answer);
+    setStatus("");
+    // Fire the save eagerly so refreshes keep the promoted answer.
+    void (async () => {
+      setStatus("saving");
+      const ok = await postResponse(packId, index, q.question, q.answer);
+      setStatus(ok ? "saved" : "error");
+    })();
+  };
+
   return (
     <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5">
       <div className="flex items-start justify-between gap-3">
@@ -1385,14 +1425,14 @@ function AdultQuestion({
           )}
           {text}
         </p>
-        {!live && (hasAnswer || scriptureMatches.length > 0) && (
+        {(hasAnswer || scriptureMatches.length > 0) && (
           <div className="flex flex-col items-end gap-1 shrink-0 text-sm">
             {hasAnswer && (
               <button
                 onClick={() => setRevealed((r) => !r)}
                 className="font-medium text-sky-600 dark:text-sky-400 hover:underline"
               >
-                {revealed ? "Hide answer" : "Reveal answer"}
+                {revealed ? "Hide paragraph answer" : "Show paragraph answer"}
               </button>
             )}
             {scriptureMatches.map((s) => {
@@ -1411,7 +1451,7 @@ function AdultQuestion({
         )}
       </div>
 
-      {!live && hasAnswer && revealed && (
+      {hasAnswer && revealed && (
         <div className="mt-3 rounded-lg bg-sky-50 dark:bg-sky-900/20 border border-sky-200 dark:border-sky-800 p-3">
           <p className="text-xs font-semibold text-sky-700 dark:text-sky-300 mb-1">
             What the paragraph says
@@ -1419,6 +1459,14 @@ function AdultQuestion({
           <p className="text-sm text-zinc-800 dark:text-zinc-100 leading-relaxed whitespace-pre-wrap">
             {q.answer}
           </p>
+          {note.trim() !== q.answer.trim() && (
+            <button
+              onClick={useParagraphAsAnswer}
+              className="mt-2 text-xs font-medium px-2 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white"
+            >
+              Use this as my answer
+            </button>
+          )}
         </div>
       )}
 
@@ -1445,37 +1493,27 @@ function AdultQuestion({
         </p>
       )}
 
-      {/* Meeting Live: read-only recap. Falls back to the paragraph
-          answer when nothing personal was prepared so the user still
-          has something to read. */}
+      {/* Meeting Live: read-only recap. No fallback to the paragraph
+          answer — if the user didn't prepare, the Show-paragraph-
+          answer link above is still available to peek. */}
       {live ? (
-        (() => {
-          const liveAnswer = note.trim() || q.answer.trim();
-          const label = note.trim()
-            ? "Your prepared answer"
-            : hasAnswer
-              ? "Paragraph answer"
-              : "Your prepared answer";
-          return (
-            <>
-              <div className="mt-4 rounded-lg bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 p-3">
-                <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 mb-1">
-                  {label}
-                </p>
-                {liveAnswer ? (
-                  <p className="text-sm text-zinc-800 dark:text-zinc-100 leading-relaxed whitespace-pre-wrap">
-                    {liveAnswer}
-                  </p>
-                ) : (
-                  <p className="text-sm italic text-zinc-400">
-                    No answer prepared this week.
-                  </p>
-                )}
-              </div>
-              <ReferenceChips references={q.references} />
-            </>
-          );
-        })()
+        <>
+          <div className="mt-4 rounded-lg bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 p-3">
+            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 mb-1">
+              Your prepared answer
+            </p>
+            {hasChosenAnswer ? (
+              <p className="text-sm text-zinc-800 dark:text-zinc-100 leading-relaxed whitespace-pre-wrap">
+                {note}
+              </p>
+            ) : (
+              <p className="text-sm italic text-zinc-400">
+                No answer prepared this week.
+              </p>
+            )}
+          </div>
+          <ReferenceChips references={q.references} />
+        </>
       ) : (
         <>
           <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mt-4 mb-1">
