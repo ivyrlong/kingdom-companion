@@ -35,6 +35,10 @@ const articleSchema = z.object({
   weekOfIso: z.string().optional(),
   themeReference: z.string().optional(),
   questions: z.array(z.string().min(1)).min(1),
+  /** Printed question-number labels ("1", "3-4") parallel to
+   *  questions[]. May be empty strings when the EPUB didn't print
+   *  a number — or omitted entirely by older clients. */
+  questionLabels: z.array(z.string()).optional(),
 });
 
 const bodySchema = z.object({
@@ -129,6 +133,16 @@ export async function POST(req: Request) {
       scriptures.unshift({ reference: article.themeReference, text: "" });
     }
 
+    // Stamp the printed question number onto each question's
+    // `subheading` so the admin can still read "3-4" next to the
+    // question text in the pack editor, even though the question
+    // body itself is stripped of the prefix.
+    const labels = article.questionLabels ?? [];
+    const questionsWithLabels = r.updatedQuestions.map((q, i) => {
+      const lbl = labels[i];
+      return lbl ? { ...q, subheading: lbl } : q;
+    });
+
     try {
       const created = await createPackWithSideEffects(prisma, {
         title,
@@ -139,7 +153,7 @@ export async function POST(req: Request) {
         scriptures,
         keyPeople: r.keyPeople,
         themes: r.themes,
-        questions: r.updatedQuestions,
+        questions: questionsWithLabels,
         keyPhrases: r.keyPhrases,
         themeScripture: article.themeReference
           ? { reference: article.themeReference }

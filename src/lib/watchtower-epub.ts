@@ -37,8 +37,13 @@ export interface EpubWatchtowerArticle {
   /** Theme scripture reference as printed; no verse text. */
   themeReference?: string;
   /** Study-question strings, in order. Prefix numbers ("1.", "3-4.")
-   *  are stripped. */
+   *  are stripped from the question text so the AI prompt stays clean
+   *  — paired with `questionLabels[i]` which preserves the printed
+   *  number for admin cross-reference. */
   questions: string[];
+  /** Printed question numbers ("1", "3-4", "3, 4"), parallel to
+   *  `questions[]`. Empty string when no prefix was found. */
+  questionLabels: string[];
 }
 
 export interface EpubWatchtowerResult {
@@ -84,6 +89,9 @@ const QUESTION_SELECTORS = [
 
 // Strip leading question numbers like "1." / "12." / "3-4." / "3, 4."
 const QUESTION_PREFIX_RX = /^\s*\d+\s*(?:[-–,]\s*\d+\s*)*\.\s*/;
+// Capture the number itself (without the trailing dot) for the admin
+// subheading — "1", "12", "3-4", "3, 4".
+const QUESTION_LABEL_RX = /^\s*(\d+\s*(?:[-–,]\s*\d+\s*)*)\.\s*/;
 
 /** Parse a context-label date range into the Monday (UTC midnight)
  *  that starts that study week. Returns undefined for anything that
@@ -163,23 +171,26 @@ function themeReferenceFrom(
   return undefined;
 }
 
-/** Collect question strings, trying tagged classes first and falling
- *  back to italic-only paragraphs that read like a question. The
- *  leading question-number ("1.", "3-4.") is stripped — questions
- *  are addressed by index in the merge step, so prefixes would just
- *  be noise in the prompt. */
-function questionsFrom($: cheerio.CheerioAPI): string[] {
-  const out: string[] = [];
+/** Collect question entries, trying tagged classes first and falling
+ *  back to italic-only paragraphs that read like a question. Returns
+ *  `{ text, label }[]` — the number prefix is stripped from `text`
+ *  (so the AI prompt is clean, addressed by index) and captured in
+ *  `label` (so the admin UI can still show "3-4." as a subheading
+ *  for cross-reference to Watchtower paragraphs). */
+function questionsFrom($: cheerio.CheerioAPI): Array<{ text: string; label: string }> {
+  const out: Array<{ text: string; label: string }> = [];
   const seen = new Set<string>();
+  const push = (raw: string) => {
+    const labelMatch = QUESTION_LABEL_RX.exec(raw);
+    const label = labelMatch ? labelMatch[1].replace(/\s+/g, "") : "";
+    const text = raw.replace(QUESTION_PREFIX_RX, "").trim();
+    if (text.length > 3 && !seen.has(text)) {
+      seen.add(text);
+      out.push({ text, label });
+    }
+  };
   for (const sel of QUESTION_SELECTORS) {
-    $(sel).each((_, el) => {
-      const raw = flatten($(el).text());
-      const t = raw.replace(QUESTION_PREFIX_RX, "").trim();
-      if (t.length > 3 && !seen.has(t)) {
-        seen.add(t);
-        out.push(t);
-      }
-    });
+    $(sel).each((_, el) => push(flatten($(el).text())));
     if (out.length > 0) return out;
   }
   // Fallback — italic-only paragraphs that end in a '?' and look like
@@ -200,10 +211,7 @@ function questionsFrom($: cheerio.CheerioAPI): string[] {
         return tag === "em" || tag === "i";
       });
     if (!onlyItalic) return;
-    const trimmed = text.replace(QUESTION_PREFIX_RX, "").trim();
-    if (seen.has(trimmed)) return;
-    seen.add(trimmed);
-    out.push(trimmed);
+    push(text);
   });
   return out;
 }
@@ -224,13 +232,13 @@ function parseArticlePage(
   const title = firstText($, TITLE_SELECTORS);
   if (!title) return { reason: "no <h1>/article title", file };
 
-  const questions = questionsFrom($);
-  if (questions.length < 3) {
+  const pairs = questionsFrom($);
+  if (pairs.length < 3) {
     // Should never fire now that docClass filters upstream, but keep
     // the guard so a future format shift surfaces here instead of
     // writing a pack with no questions.
     return {
-      reason: `only ${questions.length} question(s) found — likely not a study article`,
+      reason: `only ${pairs.length} question(s) found — likely not a study article`,
       file,
     };
   }
@@ -247,7 +255,8 @@ function parseArticlePage(
     contextLabel,
     weekOfIso,
     themeReference,
-    questions,
+    questions: pairs.map((p) => p.text),
+    questionLabels: pairs.map((p) => p.label),
   };
 }
 
