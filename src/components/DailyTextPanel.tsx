@@ -82,7 +82,9 @@ function LittleOnes({
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      {/* 1 — Scripture reference */}
+      {/* 1 — Scripture reference. Tap reveals the verse text alongside
+          the reference, so the celebration lands on content a grown-up
+          can read aloud rather than just a "Yay!". */}
       <button
         onClick={() => tap(refOpen, setRefOpen)}
         className={`${cardBase} ${
@@ -103,9 +105,17 @@ function LittleOnes({
         >
           {reference}
         </span>
-        <span className="mt-3 text-sm text-zinc-400">
-          {refOpen ? "✨ Yay! ✨" : "Tap me!"}
-        </span>
+        {refOpen ? (
+          text ? (
+            <span className="mt-3 text-sm sm:text-base italic text-zinc-700 dark:text-zinc-200 leading-relaxed">
+              &ldquo;{text}&rdquo;
+            </span>
+          ) : (
+            <span className="mt-3 text-sm text-zinc-400">✨ Yay! ✨</span>
+          )
+        ) : (
+          <span className="mt-3 text-sm text-zinc-400">Tap me!</span>
+        )}
       </button>
 
       {/* 2 — Linked image: B&W → colour */}
