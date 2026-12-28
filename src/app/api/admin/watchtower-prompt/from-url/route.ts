@@ -124,7 +124,7 @@ export async function POST(req: Request) {
   if (existingByUrl) {
     return NextResponse.json(
       {
-        error: `A pack for this article already exists ("${existingByUrl.title}"). Open it from the pack list and use its own ✨ Study Answers button.`,
+        error: `A pack for this article already exists ("${existingByUrl.title}"). Delete that pack first if you want to re-import, or edit it from the Manage tab.`,
       },
       { status: 409 },
     );
