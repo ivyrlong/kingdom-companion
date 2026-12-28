@@ -480,20 +480,11 @@ export default function WatchtowerStudyPanel(
       : 0;
   const setIdx = setLocalIdx;
 
-  // After the first render, scroll the active question into view when the
-  // user advances. We render every question (all stay mounted so unsaved
-  // typing isn't lost on nav), but hide all but the active one — so
-  // scroll position doesn't auto-shift; we nudge it here for clarity.
-  const firstIdxRender = useRef(true);
-  useEffect(() => {
-    if (firstIdxRender.current) {
-      firstIdxRender.current = false;
-      return;
-    }
-    document
-      .getElementById(`wt-q-${idx}`)
-      ?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [idx]);
+  // No auto-scroll on paragraph/section change. All non-active question
+  // cards use `hidden` (display:none) so the active card is always at
+  // the panel's natural position — the viewport doesn't need to jump.
+  // Users scrolling to centre what they're reading kept getting
+  // snapped back down when they tapped a new pill or section tab.
 
   if (questions.length === 0) return null;
 
