@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import ContentIngestion from "./ContentIngestion";
+import CreateContentLanding from "./CreateContentLanding";
 import ContentPackManager from "./ContentPackManager";
 
 export default function ContentTabs() {
@@ -33,7 +33,7 @@ export default function ContentTabs() {
         </button>
       </div>
 
-      {tab === "create" ? <ContentIngestion /> : <ContentPackManager />}
+      {tab === "create" ? <CreateContentLanding /> : <ContentPackManager />}
     </div>
   );
 }
