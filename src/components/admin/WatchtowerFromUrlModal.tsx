@@ -30,7 +30,8 @@ interface ArticleResult {
 interface EpubArticle {
   index: number;
   title: string;
-  studyArticleLabel?: string;
+  contextLabel?: string;
+  weekOfIso?: string;
   themeReference?: string;
   questions: string[];
 }
@@ -338,8 +339,12 @@ export default function WatchtowerFromUrlModal({
                 <ul className="list-disc pl-5 space-y-0.5">
                   {articles.map((a) => (
                     <li key={a.index}>
+                      {a.contextLabel && (
+                        <span className="text-zinc-500 text-[11px] uppercase tracking-wide mr-1">
+                          {a.contextLabel}
+                        </span>
+                      )}
                       <span className="text-zinc-700 dark:text-zinc-300">
-                        {a.studyArticleLabel ? `${a.studyArticleLabel} — ` : ""}
                         {a.title}
                       </span>{" "}
                       ({a.questions.length}q)

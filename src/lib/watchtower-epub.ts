@@ -27,11 +27,17 @@ export interface EpubWatchtowerArticle {
   file: string;
   /** Article title, e.g. "Why We Should Trust Jehovah". */
   title: string;
-  /** "STUDY ARTICLE 12" (or similar), when the EPUB tags it. */
-  studyArticleLabel?: string;
+  /** Printed context line, e.g. "JANUARY 4-10, 2027". Doubles as a
+   *  studyArticleLabel-style eyebrow in the admin preview. */
+  contextLabel?: string;
+  /** Monday of the study week, ISO midnight UTC — parsed from
+   *  contextLabel so the pack's `date` column lines up with the
+   *  admin week nav without manual entry. */
+  weekOfIso?: string;
   /** Theme scripture reference as printed; no verse text. */
   themeReference?: string;
-  /** Study-question strings, in order. */
+  /** Study-question strings, in order. Prefix numbers ("1.", "3-4.")
+   *  are stripped. */
   questions: string[];
 }
 
@@ -45,7 +51,12 @@ export interface EpubWatchtowerResult {
 
 /* ── Heuristics ────────────────────────────────────────────────────── */
 
-// Selectors we try in order. First non-empty match wins per field.
+// WT study-edition articles are tagged on the `<body>` with
+// `docClass-40`. Other pages in the same EPUB (cover, TOC, "Did You
+// Know?", life-story articles, etc) use different codes, so this is
+// a cheap and precise filter — much stronger than title heuristics.
+const STUDY_ARTICLE_BODY_CLASS = "docClass-40";
+
 const TITLE_SELECTORS = [
   "h1.articleTitle",
   "header h1",
@@ -53,15 +64,8 @@ const TITLE_SELECTORS = [
   "h1",
 ];
 
-const STUDY_LABEL_SELECTORS = [
-  "p.studyArticle",
-  "p.sa",
-  ".studyArticleNumber",
-  // Some editions put the "STUDY ARTICLE N" line in the header as a
-  // small eyebrow above the h1 — fall back to any sibling of h1 that
-  // starts with "Study Article" or "STUDY ARTICLE".
-  "header p",
-];
+// The pink "JANUARY 4-10, 2027" context line above the title.
+const CONTEXT_LABEL_SELECTORS = ["p.contextTtl", "header .contextTtl"];
 
 const THEME_SCRIPTURE_SELECTORS = [
   "p.themeScrp",
@@ -78,7 +82,38 @@ const QUESTION_SELECTORS = [
   "p.studyQuestion",
 ];
 
-const STUDY_LABEL_RX = /^\s*(study\s+article\s+\d+)\b/i;
+// Strip leading question numbers like "1." / "12." / "3-4." / "3, 4."
+const QUESTION_PREFIX_RX = /^\s*\d+\s*(?:[-–,]\s*\d+\s*)*\.\s*/;
+
+/** Parse a context-label date range into the Monday (UTC midnight)
+ *  that starts that study week. Returns undefined for anything that
+ *  doesn't look like one (Memorial week, special issues, etc). */
+const MONTHS: Record<string, number> = {
+  january: 0, february: 1, march: 2, april: 3, may: 4, june: 5,
+  july: 6, august: 7, september: 8, october: 9, november: 10, december: 11,
+};
+// "JANUARY 4-10, 2027"  |  "DECEMBER 28, 2026–JANUARY 3, 2027"
+const RANGE_SAME_MONTH_RX =
+  /^([a-z]+)\s+(\d{1,2})\s*[-–]\s*\d{1,2},\s*(\d{4})/i;
+const RANGE_CROSS_MONTH_RX =
+  /^([a-z]+)\s+(\d{1,2}),?\s*\d{0,4}\s*[-–]\s*[a-z]+\s+\d{1,2},\s*(\d{4})/i;
+function weekOfIsoFromContext(label: string): string | undefined {
+  const clean = label.replace(/\s+/g, " ").trim();
+  let m = RANGE_SAME_MONTH_RX.exec(clean);
+  if (!m) m = RANGE_CROSS_MONTH_RX.exec(clean);
+  if (!m) return undefined;
+  const month = MONTHS[m[1].toLowerCase()];
+  if (month === undefined) return undefined;
+  const day = parseInt(m[2], 10);
+  const year = parseInt(m[3], 10);
+  // Cross-month ranges name the START year only when the first day
+  // falls in that year; EPUBs we've seen print the year on the end
+  // date, so the start may actually be the previous year. If the
+  // start day is >= 25, assume it's the previous year.
+  const isCrossMonthEarly = /[-–]\s*[a-z]+\s+\d{1,2}/i.test(clean);
+  const startYear = isCrossMonthEarly && day >= 25 ? year - 1 : year;
+  return new Date(Date.UTC(startYear, month, day)).toISOString();
+}
 
 /* ── Parser ────────────────────────────────────────────────────────── */
 
@@ -129,13 +164,17 @@ function themeReferenceFrom(
 }
 
 /** Collect question strings, trying tagged classes first and falling
- *  back to italic-only paragraphs that read like a question. */
+ *  back to italic-only paragraphs that read like a question. The
+ *  leading question-number ("1.", "3-4.") is stripped — questions
+ *  are addressed by index in the merge step, so prefixes would just
+ *  be noise in the prompt. */
 function questionsFrom($: cheerio.CheerioAPI): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const sel of QUESTION_SELECTORS) {
     $(sel).each((_, el) => {
-      const t = flatten($(el).text());
+      const raw = flatten($(el).text());
+      const t = raw.replace(QUESTION_PREFIX_RX, "").trim();
       if (t.length > 3 && !seen.has(t)) {
         seen.add(t);
         out.push(t);
@@ -161,25 +200,12 @@ function questionsFrom($: cheerio.CheerioAPI): string[] {
         return tag === "em" || tag === "i";
       });
     if (!onlyItalic) return;
-    if (seen.has(text)) return;
-    seen.add(text);
-    out.push(text);
+    const trimmed = text.replace(QUESTION_PREFIX_RX, "").trim();
+    if (seen.has(trimmed)) return;
+    seen.add(trimmed);
+    out.push(trimmed);
   });
   return out;
-}
-
-/** Walk header text for the "Study Article N" eyebrow if no dedicated
- *  class fired. Returns undefined when nothing matched. */
-function studyLabelFrom($: cheerio.CheerioAPI): string | undefined {
-  for (const sel of STUDY_LABEL_SELECTORS) {
-    const nodes = $(sel).toArray();
-    for (const el of nodes) {
-      const t = flatten($(el).text());
-      const m = STUDY_LABEL_RX.exec(t);
-      if (m) return m[1].replace(/\s+/g, " ");
-    }
-  }
-  return undefined;
 }
 
 function parseArticlePage(
@@ -188,15 +214,21 @@ function parseArticlePage(
 ): EpubWatchtowerArticle | { reason: string; file: string } {
   const $ = cheerio.load(xhtml, { xml: false });
 
+  // Must be a WT study article. Everything else (life story, "Did You
+  // Know?", table of contents) uses a different docClass code.
+  const bodyClass = $("body").attr("class") ?? "";
+  if (!bodyClass.split(/\s+/).includes(STUDY_ARTICLE_BODY_CLASS)) {
+    return { reason: `not a study article (body lacks ${STUDY_ARTICLE_BODY_CLASS})`, file };
+  }
+
   const title = firstText($, TITLE_SELECTORS);
   if (!title) return { reason: "no <h1>/article title", file };
 
   const questions = questionsFrom($);
   if (questions.length < 3) {
-    // WT study articles always carry a sizeable question set. Pages
-    // that look like articles but produce fewer than 3 questions are
-    // usually chapter dividers, forewords, or the index — skip and
-    // report so a format regression is obvious in the admin UI.
+    // Should never fire now that docClass filters upstream, but keep
+    // the guard so a future format shift surfaces here instead of
+    // writing a pack with no questions.
     return {
       reason: `only ${questions.length} question(s) found — likely not a study article`,
       file,
@@ -204,12 +236,16 @@ function parseArticlePage(
   }
 
   const themeReference = themeReferenceFrom($, THEME_SCRIPTURE_SELECTORS);
-  const studyArticleLabel = studyLabelFrom($);
+  const contextLabel = firstText($, CONTEXT_LABEL_SELECTORS);
+  const weekOfIso = contextLabel
+    ? weekOfIsoFromContext(contextLabel)
+    : undefined;
 
   return {
     file,
     title,
-    studyArticleLabel,
+    contextLabel,
+    weekOfIso,
     themeReference,
     questions,
   };
@@ -257,10 +293,10 @@ export async function extractWatchtowerArticlesFromEpub(
     const xhtml = await zip.files[file].async("string");
     const res = parseArticlePage(xhtml, file);
     if ("reason" in res) {
-      // Keep the skip list meaningful — only report pages that cleared
-      // the title selector but failed on question count. Pages without
-      // a title aren't article candidates at all.
-      if (!res.reason.startsWith("no <h1>")) {
+      // Non-study pages (most of the issue) are expected to fail the
+      // docClass filter and are noisy to list — only surface pages
+      // that WERE study articles but failed mid-parse.
+      if (!res.reason.startsWith("not a study article")) {
         skipped.push({ file: res.file, reason: res.reason });
       }
       continue;

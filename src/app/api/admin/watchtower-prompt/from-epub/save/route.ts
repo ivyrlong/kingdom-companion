@@ -31,7 +31,8 @@ async function authorize() {
 const articleSchema = z.object({
   index: z.number().int().min(0),
   title: z.string().min(1),
-  studyArticleLabel: z.string().optional(),
+  contextLabel: z.string().optional(),
+  weekOfIso: z.string().optional(),
   themeReference: z.string().optional(),
   questions: z.array(z.string().min(1)).min(1),
 });
@@ -109,18 +110,18 @@ export async function POST(req: Request) {
       continue;
     }
 
-    // Hand-shaped title: if the EPUB had a study-article label
-    // ("Study Article 12"), prefix it so the admin pack list stays
-    // scan-friendly. Otherwise fall through to just the title.
-    const title = article.studyArticleLabel
-      ? `${article.studyArticleLabel} — ${article.title}`
-      : article.title;
+    // Pack title is just the article title — the week date goes on
+    // `pack.date` and the admin Manage tab's week nav picks it up
+    // from there. Keeps titles scan-friendly.
+    const title = article.title;
+    const date = article.weekOfIso ? new Date(article.weekOfIso) : undefined;
 
     try {
       const created = await createPackWithSideEffects(prisma, {
         title,
         source: "WATCHTOWER",
         context: "MEETING_PREP",
+        date,
         vocabulary: [],
         scriptures: [],
         keyPeople: [],
