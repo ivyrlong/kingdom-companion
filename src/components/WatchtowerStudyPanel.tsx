@@ -64,6 +64,11 @@ export interface WatchtowerStudyPanelProps {
   attribution?: string | null;
   /** Canonical wol.jw.org URL for the source article. */
   sourceUrl?: string | null;
+  /** Which meeting this study belongs to. Drives the panel title and
+   *  turns on section tabs for OCLM (where questions carry a
+   *  "Treasures · …" / "Ministry · …" / "Living · …" subheading
+   *  prefix). Defaults to "watchtower" for backwards compatibility. */
+  kind?: "watchtower" | "oclm";
 }
 
 /* ── Helpers ───────────────────────────────────────────────────────── */
@@ -420,13 +425,60 @@ export default function WatchtowerStudyPanel(
     ? baseQuestions.filter((q) => (q.simplifiedAnswer ?? "").trim())
     : baseQuestions;
 
-  // Carousel index for Youth + Adult: one question shown at a time, with
-  // Back/Next buttons + jump-to nav. Little Ones manages its own idx.
-  const [idx, setIdx] = useState(0);
-  useEffect(() => {
-    // Re-bound idx if the question list ever shrinks under us.
-    if (idx >= questions.length) setIdx(0);
-  }, [questions.length, idx]);
+  // For OCLM packs each question carries a "Treasures · …" / "Ministry · …"
+  // / "Living · …" subheading prefix. Group by that prefix so the user
+  // picks a meeting SECTION first (as a tab row), then navigates within
+  // that section's questions with the paragraph pills + Back/Next pager.
+  // Watchtower packs don't use the prefix pattern — sectionGroups falls
+  // back to a single "all questions" group and the UI renders as before.
+  const kind = props.kind ?? "watchtower";
+  const sectionGroups = useMemo(() => {
+    const map = new Map<string, number[]>();
+    questions.forEach((q, i) => {
+      const prefix =
+        kind === "oclm"
+          ? q.subheading?.split(" · ")[0]?.trim() ?? ""
+          : "";
+      const key = prefix || "";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(i);
+    });
+    const SECTION_ORDER = ["Treasures", "Ministry", "Living"];
+    return [...map.entries()]
+      .map(([name, indexes]) => ({ name, indexes }))
+      .sort(
+        (a, b) =>
+          (SECTION_ORDER.indexOf(a.name) === -1
+            ? 99
+            : SECTION_ORDER.indexOf(a.name)) -
+          (SECTION_ORDER.indexOf(b.name) === -1
+            ? 99
+            : SECTION_ORDER.indexOf(b.name)),
+      );
+  }, [questions, kind]);
+
+  // "Show section tabs" is on for multi-section OCLM packs only — a
+  // single-section group collapses to the plain pager.
+  const multiSection = sectionGroups.length > 1;
+
+  const [activeSectionIdx, setActiveSectionIdx] = useState(0);
+  const activeSectionGlobalIndexes =
+    sectionGroups[activeSectionIdx]?.indexes ??
+    questions.map((_, i) => i);
+  const sectionQuestions = activeSectionGlobalIndexes.map(
+    (gi) => questions[gi],
+  );
+
+  // Carousel index for Youth + Adult: one question shown at a time within
+  // the active section. Little Ones manages its own idx. Section-switch
+  // button handlers reset localIdx to 0 explicitly; clamp here guards
+  // the question list shrinking from underneath us.
+  const [localIdx, setLocalIdx] = useState(0);
+  const idx =
+    sectionQuestions.length > 0
+      ? Math.min(localIdx, sectionQuestions.length - 1)
+      : 0;
+  const setIdx = setLocalIdx;
 
   // After the first render, scroll the active question into view when the
   // user advances. We render every question (all stay mounted so unsaved
@@ -450,11 +502,17 @@ export default function WatchtowerStudyPanel(
       <Confetti active={celebrating} duration={1500} count={60} />
       <div className="flex items-baseline justify-between gap-3 mb-3 flex-wrap">
         <h2 className="text-xl font-bold text-zinc-900 dark:text-zinc-50">
-          {isLittle
-            ? "Watchtower Story Time"
-            : live
-              ? "Your Watchtower comments"
-              : "Watchtower Study"}
+          {kind === "oclm"
+            ? isLittle
+              ? "Life &amp; Ministry Story Time"
+              : live
+                ? "Your Life &amp; Ministry comments"
+                : "Life &amp; Ministry Study"
+            : isLittle
+              ? "Watchtower Story Time"
+              : live
+                ? "Your Watchtower comments"
+                : "Watchtower Study"}
         </h2>
         <div className="flex items-center gap-2">
           {live && (
@@ -487,43 +545,74 @@ export default function WatchtowerStudyPanel(
         </>
       ) : (
         <>
+          {/* Section tabs — only drawn for multi-section packs (OCLM
+              with Treasures/Ministry/Living subheadings). */}
+          {multiSection && (
+            <div className="flex gap-1 mb-3 bg-zinc-100 dark:bg-zinc-800 rounded-lg p-1 w-fit">
+              {sectionGroups.map((s, i) => (
+                <button
+                  key={s.name}
+                  onClick={() => {
+                    setActiveSectionIdx(i);
+                    setLocalIdx(0);
+                  }}
+                  className={`px-3 py-1.5 rounded-md text-sm font-medium transition ${
+                    i === activeSectionIdx
+                      ? "bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-sm"
+                      : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-700"
+                  }`}
+                >
+                  {s.name}{" "}
+                  <span className="text-[11px] font-normal opacity-70">
+                    ({s.indexes.length})
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <ParagraphNav
-            questions={questions}
+            questions={sectionQuestions}
             activeIndex={idx}
             onSelect={setIdx}
           />
           {/* Every question stays mounted so a user typing on Q3 then
               jumping to Q5 and back doesn't lose their answer — only
-              the active card is visible. */}
+              the active card is visible. Keys use the GLOBAL index so
+              React keeps per-question state stable across section
+              switches; we iterate section-local but render by global. */}
           <div>
-            {questions.map((q, i) => (
-              <div
-                key={i}
-                id={`wt-q-${i}`}
-                className={`scroll-mt-16 ${i === idx ? "" : "hidden"}`}
-              >
-                {isYouth ? (
-                  <YouthQuestion
-                    index={i}
-                    packId={props.packId}
-                    q={q}
-                    allAnswers={questions.map((x) => x.answer)}
-                    packScriptures={props.scriptures ?? []}
-                    saved={props.savedResponses[i]}
-                    live={live}
-                  />
-                ) : (
-                  <AdultQuestion
-                    index={i}
-                    packId={props.packId}
-                    q={q}
-                    packScriptures={props.scriptures ?? []}
-                    saved={props.savedResponses[i]}
-                    live={live}
-                  />
-                )}
-              </div>
-            ))}
+            {sectionQuestions.map((q, localI) => {
+              const i = activeSectionGlobalIndexes[localI];
+              return (
+                <div
+                  key={i}
+                  id={`wt-q-${localI}`}
+                  className={`scroll-mt-16 ${localI === idx ? "" : "hidden"}`}
+                >
+                  {isYouth ? (
+                    <YouthQuestion
+                      index={i}
+                      packId={props.packId}
+                      q={q}
+                      allAnswers={questions.map((x) => x.answer)}
+                      packScriptures={props.scriptures ?? []}
+                      saved={props.savedResponses[i]}
+                      live={live}
+                    />
+                  ) : (
+                    <AdultQuestion
+                      index={i}
+                      packId={props.packId}
+                      q={q}
+                      packScriptures={props.scriptures ?? []}
+                      saved={props.savedResponses[i]}
+                      live={live}
+                    />
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           {/* Back / Next pager */}
@@ -537,14 +626,14 @@ export default function WatchtowerStudyPanel(
               ← Back
             </button>
             <span className="text-sm text-zinc-500 dark:text-zinc-400">
-              Question {idx + 1} of {questions.length}
+              Question {idx + 1} of {sectionQuestions.length}
             </span>
             <button
               type="button"
               onClick={() =>
-                setIdx((i) => Math.min(questions.length - 1, i + 1))
+                setIdx((i) => Math.min(sectionQuestions.length - 1, i + 1))
               }
-              disabled={idx >= questions.length - 1}
+              disabled={idx >= sectionQuestions.length - 1}
               className="px-4 py-2 rounded-lg bg-coral-600 hover:bg-coral-700 text-white text-sm font-medium disabled:bg-zinc-300 dark:disabled:bg-zinc-700 disabled:cursor-not-allowed transition"
             >
               Next →

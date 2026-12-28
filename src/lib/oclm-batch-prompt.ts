@@ -48,7 +48,13 @@ export function buildOclmBatchPrompt(weeks: OclmWeekDraft[]): string {
   const sections = weeks
     .map((w) => {
       const items = w.items.map(describeItem).join("\n");
-      return `── Week ${w.index}  ${w.dateRange}  (Bible reading: ${w.bibleReadingRange}) ──\n${items}`;
+      // Bible text is OK to pass in-prompt (it's not publication prose).
+      // Having it inline massively improves alignment on talkSubPoint,
+      // gemsPreset, and gemsOpen entries that cite verses in the reading.
+      const bibleBlock = w.bibleReadingText
+        ? `\n\n  BIBLE READING (verbatim — use this to ground your answers whenever a Bible verse is cited):\n  """\n${w.bibleReadingText.replace(/^/gm, "    ")}\n  """`
+        : "";
+      return `── Week ${w.index}  ${w.dateRange}  (Bible reading: ${w.bibleReadingRange}) ──\n${items}${bibleBlock}`;
     })
     .join("\n\n");
 
@@ -64,7 +70,9 @@ ${(Object.keys(ITEM_RULES) as OclmItemKind[])
 ${sections}
 
 Rules — follow all of them for every entry:
-- Answer from the Bible only. DO NOT quote or paraphrase the body prose of any Watchtower, Awake!, brochure, or other JW publication, even if you remember one. Give scriptural reasoning in your own words.
+- GROUND EVERY ANSWER IN THE SPECIFIC BIBLE VERSES THE ITEM CITES. If the item's \`refs\` include verses from this week's Bible reading, your answer MUST stay close to what those verses actually say (the verbatim text is in the BIBLE READING block above — use it). Do not answer with a generic lesson that could apply to any passage; answer *this* question about *these* verses.
+- If the item cites a publication (e.g. "w22.11 2-3 ¶2-4", "rr 63, ftn.", "lmd lesson 7 point 4"), you do NOT have the publication's prose and must not invent what it says. Answer from the Bible verses in the same item, and acknowledge the publication cite in the attribution of the thought (e.g. "As this week's Watchtower discusses…") without claiming to quote it.
+- DO NOT quote or paraphrase the body prose of any Watchtower, Awake!, brochure, or other JW publication, even if you remember one. Give scriptural reasoning in your own words.
 - Use JW vocabulary: "Jehovah" (never "the Lord" alone when Jehovah is meant), "brothers and sisters", "the congregation", "the ministry", "field service", "the Kingdom".
 - No cross imagery and never the word "cross". If Jesus' death comes up, write "Jesus' death", "the ransom", or "the upright stake".
 - No Caleb & Sophia or any other copyrighted children's series characters.

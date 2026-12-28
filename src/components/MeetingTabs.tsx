@@ -188,6 +188,7 @@ export default function MeetingTabs({
           study↔live toggle, saves and per-tier rendering come free. */}
       {showOclmStudy && oclmStudy && (
         <WatchtowerStudyPanel
+          kind="oclm"
           ageGroup={oclmStudy.ageGroup}
           packId={oclmStudy.packId}
           title={oclmStudy.title}
