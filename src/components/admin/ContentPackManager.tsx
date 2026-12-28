@@ -209,14 +209,9 @@ export default function ContentPackManager() {
     title: string;
   } | null>(null);
   // AI insights modal state — copy the prompt out, paste the response back.
-  // Two sibling modals, one per pack source:
-  //   - insightsPack:   OCLM per-part summaries
-  //   - watchtowerPack: Watchtower per-question study answers
+  // OCLM per-part summaries. (Watchtower study answers are generated at
+  // upload time by the URL and EPUB create flows, no per-pack re-prompt.)
   const [insightsPack, setInsightsPack] = useState<{
-    id: string;
-    title: string;
-  } | null>(null);
-  const [watchtowerPack, setWatchtowerPack] = useState<{
     id: string;
     title: string;
   } | null>(null);
@@ -367,27 +362,6 @@ export default function ContentPackManager() {
     setInsightsMessage(
       `✓ "${title}": ${matched} parts got insights${missing > 0 ? ` (${missing} missing)` : ""}.`,
     );
-  };
-
-  /* ── Watchtower AI answers (manual copy/paste flow) ──────────────── */
-
-  const openWatchtowerModal = (id: string, title: string) => {
-    setInsightsMessage("");
-    setError("");
-    setWatchtowerPack({ id, title });
-  };
-
-  const handleWatchtowerSaved = (
-    title: string,
-    matched: number,
-    missing: number,
-  ) => {
-    setWatchtowerPack(null);
-    setInsightsMessage(
-      `✓ "${title}": ${matched} question${matched === 1 ? "" : "s"} got study answers${missing > 0 ? ` (${missing} still missing)` : ""}. Open the pack to review.`,
-    );
-    // Re-fetch so the list's "N questions" badge reflects the new state.
-    fetchPacks();
   };
 
   /* ── Start editing ───────────────────────────────────────────────── */
@@ -880,15 +854,6 @@ export default function ContentPackManager() {
                       ✨ AI Insights
                     </button>
                   )}
-                  {pack.source === "WATCHTOWER" && (
-                    <button
-                      onClick={() => openWatchtowerModal(pack.id, pack.title)}
-                      className="px-3 py-1.5 text-sm bg-violet-100 dark:bg-violet-900/40 hover:bg-violet-200 dark:hover:bg-violet-900/60 text-violet-700 dark:text-violet-300 rounded-lg transition"
-                      title="Enter the study questions first, then click to get a prompt that fills in answers, simplified answers, key words, options, and references."
-                    >
-                      ✨ Study Answers
-                    </button>
-                  )}
                   <button
                     onClick={() => startEdit(pack.id)}
                     className="px-3 py-1.5 text-sm bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 rounded-lg transition"
@@ -913,17 +878,6 @@ export default function ContentPackManager() {
           packId={imagesPack.id}
           packTitle={imagesPack.title}
           onClose={() => setImagesPack(null)}
-        />
-      )}
-
-      {watchtowerPack && (
-        <WatchtowerAiModal
-          packId={watchtowerPack.id}
-          packTitle={watchtowerPack.title}
-          onClose={() => setWatchtowerPack(null)}
-          onSaved={(matched, missing) =>
-            handleWatchtowerSaved(watchtowerPack.title, matched, missing)
-          }
         />
       )}
 
@@ -2182,200 +2136,3 @@ function InsightsModal({
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
-   Watchtower AI Modal — same copy-paste shape as InsightsModal, but
-   drives /api/admin/watchtower-prompt/[id]. Kept as a separate component
-   rather than parameterising InsightsModal because the field names,
-   wording, and save-result summary diverge enough that the shared code
-   would be more cost than it saves.
-   ═══════════════════════════════════════════════════════════════════════ */
-
-function WatchtowerAiModal({
-  packId,
-  packTitle,
-  onClose,
-  onSaved,
-}: {
-  packId: string;
-  packTitle: string;
-  onClose: () => void;
-  onSaved: (matched: number, missing: number) => void;
-}) {
-  const [prompt, setPrompt] = useState("");
-  const [questionCount, setQuestionCount] = useState(0);
-  const [loadingPrompt, setLoadingPrompt] = useState(true);
-  const [promptError, setPromptError] = useState("");
-  const [pasted, setPasted] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState("");
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setLoadingPrompt(true);
-      setPromptError("");
-      try {
-        const res = await fetch(`/api/admin/watchtower-prompt/${packId}`);
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          if (!cancelled) setPromptError(body.error || `Failed (${res.status})`);
-          return;
-        }
-        if (!cancelled) {
-          setPrompt(body.prompt || "");
-          setQuestionCount(body.questionCount || 0);
-        }
-      } catch (e) {
-        if (!cancelled) {
-          setPromptError(
-            e instanceof Error ? e.message : "Failed to load prompt.",
-          );
-        }
-      } finally {
-        if (!cancelled) setLoadingPrompt(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [packId]);
-
-  const copyPrompt = async () => {
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setSaveError("Clipboard access denied — select the prompt manually.");
-    }
-  };
-
-  const savePasted = async () => {
-    if (!pasted.trim()) {
-      setSaveError("Paste the AI's JSON response before saving.");
-      return;
-    }
-    setSaving(true);
-    setSaveError("");
-    try {
-      const res = await fetch(`/api/admin/watchtower-prompt/${packId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ response: pasted }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setSaveError(body.error || `Failed (${res.status})`);
-        return;
-      }
-      onSaved(body.matched ?? 0, (body.missing ?? []).length);
-    } catch (e) {
-      setSaveError(
-        e instanceof Error ? e.message : "Failed to save answers.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
-        <div className="px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-baseline justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
-              ✨ Study Answers — {packTitle}
-            </h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Manual flow — no API key needed. Copy the prompt into ChatGPT
-              or Claude web, then paste its JSON reply back here.
-              {questionCount > 0 && (
-                <>
-                  {" "}
-                  Filling {questionCount} question
-                  {questionCount === 1 ? "" : "s"}.
-                </>
-              )}
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-zinc-400 hover:text-zinc-600 text-2xl leading-none"
-            aria-label="Close"
-          >
-            ×
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-          <section>
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
-                1. Copy this prompt
-              </h3>
-              <button
-                onClick={copyPrompt}
-                disabled={loadingPrompt || !!promptError}
-                className="text-xs px-3 py-1 rounded bg-violet-100 dark:bg-violet-900/40 hover:bg-violet-200 text-violet-700 dark:text-violet-300 disabled:opacity-50"
-              >
-                {copied ? "✓ Copied" : "Copy prompt"}
-              </button>
-            </div>
-            {promptError && (
-              <p className="text-sm text-red-600 dark:text-red-400">
-                {promptError}
-              </p>
-            )}
-            <textarea
-              value={loadingPrompt ? "Loading…" : prompt}
-              readOnly
-              rows={12}
-              className="w-full font-mono text-xs px-3 py-2 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
-            />
-          </section>
-
-          <section>
-            <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200 mb-2">
-              2. Paste the JSON response here
-            </h3>
-            <p className="text-xs text-zinc-500 mb-2">
-              Paste the entire response — {"{"} entries: [...] {"}"} object
-              or a bare array. Code fences are stripped automatically.
-              Entries merge by their <code>index</code>; existing question
-              text is never overwritten.
-            </p>
-            <textarea
-              value={pasted}
-              onChange={(e) => setPasted(e.target.value)}
-              placeholder='{"entries": [{"index": 0, "answer": "...", "simplifiedAnswer": "...", "keyWords": [...], "options": [...], "references": [...]}, ...]}'
-              rows={8}
-              className="w-full font-mono text-xs px-3 py-2 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-violet-500"
-            />
-            {saveError && (
-              <p className="mt-2 text-sm text-red-600 dark:text-red-400">
-                {saveError}
-              </p>
-            )}
-          </section>
-        </div>
-
-        <div className="px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-sm bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 rounded-lg"
-          >
-            Close
-          </button>
-          <button
-            onClick={savePasted}
-            disabled={saving || !pasted.trim()}
-            className="px-4 py-2 text-sm bg-violet-600 hover:bg-violet-700 text-white rounded-lg disabled:opacity-50"
-          >
-            {saving ? "Saving…" : "Save answers"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
