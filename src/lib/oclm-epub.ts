@@ -52,6 +52,18 @@ export type OclmItemKind =
   | "livingSubQuestion"
   | "cbs";
 
+/** One reference anchor on an OCLM item — citation text plus, when
+ *  available, the publication's verbatim prose for that paragraph
+ *  (pulled from the workbook EPUB's companion `-extracted.xhtml`). */
+export interface OclmReference {
+  /** Anchor label as printed in the workbook, e.g. "w22.11 2-3 ¶2-4". */
+  citation: string;
+  /** Verbatim prose from the referenced publication. Absent for
+   *  scripture (we inject the full Bible reading at the week level
+   *  instead) and for anchors the companion file didn't carry. */
+  prose?: string;
+}
+
 export interface OclmItem {
   /** Stable `week.part.slot` address, e.g. "0.treasures.talk.0" — the
    *  AI reply uses this to route entries back to the right slot. */
@@ -66,8 +78,12 @@ export interface OclmItem {
    *  ministryPart, cbs), this is the raw source text the AI reshapes
    *  into a question. */
   sourceText: string;
-  /** Scripture + publication references attached to the item. */
-  references: string[];
+  /** Scripture + publication references attached to the item. Each
+   *  reference carries its citation text ("w22.11 2-3 ¶2-4", "rr 63
+   *  ¶15") plus, when the workbook's companion `-extracted.xhtml`
+   *  file supplies it, the full verbatim publication prose the AI
+   *  needs to ground its answer in. */
+  references: OclmReference[];
   /** Ministry parts only — "HOUSE TO HOUSE" / "INFORMAL WITNESSING" /
    *  "PUBLIC WITNESSING" / "Discussion" / "Talk". */
   scenarioTag?: string;
@@ -149,8 +165,21 @@ function flatten(s: string | null | undefined): string {
 /** Collect scripture + publication reference strings from the given
  *  element. We take the hyperlink text; the EPUB's anchors always
  *  carry the citation ("Eze 12:1, 2", "w22.11 2-3 ¶2-4"). */
-function refsIn($: cheerio.CheerioAPI, $el: ReturnType<cheerio.CheerioAPI>): string[] {
-  const out: string[] = [];
+/** One anchor inside an item: citation text + the ref-file fragment
+ *  ("w22.11 2-3 ¶2-4" → "pcitation2") the companion `-extracted.xhtml`
+ *  uses to key its prose block. The fragment is used later, after the
+ *  whole XHTML walk, to pull the matching `<div class="extPubRef">`
+ *  content and attach it to the reference. */
+interface RawRef {
+  citation: string;
+  anchorHref: string | null;
+}
+
+function refsIn(
+  $: cheerio.CheerioAPI,
+  $el: ReturnType<cheerio.CheerioAPI>,
+): RawRef[] {
+  const out: RawRef[] = [];
   const seen = new Set<string>();
   $el.find("a").each((_, a) => {
     const t = flatten($(a).text());
@@ -159,10 +188,69 @@ function refsIn($: cheerio.CheerioAPI, $el: ReturnType<cheerio.CheerioAPI>): str
     if (/^[\u2191\u2193\u2190\u2192^]+$/.test(t)) return;
     if (!seen.has(t)) {
       seen.add(t);
-      out.push(t);
+      out.push({ citation: t, anchorHref: $(a).attr("href") ?? null });
     }
   });
   return out;
+}
+
+/** Parse a week's companion `-extracted.xhtml` into
+ *  `pcitationId → verbatim publication prose`. The workbook's anchors
+ *  all point into this file (`202027001-extracted.xhtml#pcitation8`
+ *  etc.), and each citation's content lives in a sibling
+ *  `<div class="extPubRef">` keyed by that id.
+ *
+ *  The div's text includes a leading attribution header (the
+ *  publication name + page) wrapped in `<strong>` plus trailing
+ *  scripture-quote footnotes marked with `^`. Those are useful
+ *  context, so we keep them intact. We DO strip boilerplate
+ *  `"Your answer"` placeholder lines the EPUB stuffs into UI slots. */
+function parseExtractedProse(
+  $: cheerio.CheerioAPI,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  $("div.extPubRef").each((_, el) => {
+    const $el = $(el);
+    // Prefer the id on the containing div; fall back to any
+    // descendant pcitationN marker.
+    let id = $el.attr("id") ?? "";
+    if (!id || !/^pcitation\d+$/.test(id)) {
+      id = $el.find("[id^='pcitation']").first().attr("id") ?? "";
+    }
+    if (!id) return;
+    const text = trimExtPubRef(
+      flatten($el.text()).replace(/\s*Your answer\s*/gi, " "),
+    );
+    if (text) out[id] = text;
+  });
+  return out;
+}
+
+/** Trim the trailing appended scripture quotes from an extPubRef
+ *  block. Every block is shaped as
+ *    "^ ***attribution*** paragraph-body [^ (Scripture) quote ...]+"
+ *  — the `^` markers set off segments; the FIRST segment holds the
+ *  attribution and paragraph body (what the AI needs for grounding);
+ *  every segment after that is a scripture quote appended by the
+ *  EPUB (which we drop, because the week-level BIBLE READING block
+ *  already carries the verbatim text, and keeping them here balloons
+ *  the prompt by 5-10x). */
+function trimExtPubRef(raw: string): string {
+  const parts = raw.split(/\s*\^\s*/).filter((p) => p.trim());
+  if (parts.length === 0) return "";
+  // Keep only the first `^`-delimited segment — the attribution +
+  // paragraph body. When a block has no `^` markers at all (older
+  // publications) the whole raw string is that first segment.
+  return parts[0].trim();
+}
+
+/** Extract the pcitationN fragment from a workbook anchor's href, or
+ *  null if the href doesn't follow the pattern. The workbook packages
+ *  every external reference as `href="NNNNNN-extracted.xhtml#pcitationN"`. */
+function anchorToCitationId(href: string | null): string | null {
+  if (!href) return null;
+  const m = /#(pcitation\d+)\b/.exec(href);
+  return m ? m[1] : null;
 }
 
 /** Strip any leading "(N min.)" badge off a label. */
@@ -204,6 +292,10 @@ function parseWeekPage(
   file: string,
   index: number,
   issueYear: number,
+  /** pcitationN → verbatim publication prose, parsed from the week's
+   *  companion `-extracted.xhtml`. Empty if the companion wasn't
+   *  present (older EPUBs). */
+  referenceProseById: Record<string, string>,
 ): OclmWeekDraft | { reason: string; file: string } {
   const $ = cheerio.load(xhtml, { xml: false });
 
@@ -244,8 +336,20 @@ function parseWeekPage(
     section: "treasures" | "ministry" | "living" | "other";
     title: string;
     partNum?: number;
-    paragraphs: Array<{ text: string; refs: string[] }>;
+    paragraphs: Array<{ text: string; refs: RawRef[] }>;
   };
+
+  /** Convert raw anchors into the exported OclmReference shape,
+   *  attaching the publication's verbatim prose when the anchor
+   *  pointed at the companion `-extracted.xhtml`'s `pcitationN`
+   *  block. Keeps every anchor (even unresolved ones) so the UI
+   *  still shows the citation text to the reader. */
+  const toRefs = (raw: RawRef[]): OclmReference[] =>
+    raw.map((r) => {
+      const id = anchorToCitationId(r.anchorHref);
+      const prose = id ? referenceProseById[id] : undefined;
+      return prose ? { citation: r.citation, prose } : { citation: r.citation };
+    });
   const parts: PartAccumulator[] = [];
   let section: PartAccumulator["section"] = "other";
   let current: PartAccumulator | null = null;
@@ -312,7 +416,7 @@ function parseWeekPage(
             kind: "talkSubPoint",
             subheading: `Treasures · ${partTitleClean} · Point ${i + 1}`,
             sourceText: b.text,
-            references: b.refs,
+            references: toRefs(b.refs),
           });
         });
 
@@ -329,7 +433,7 @@ function parseWeekPage(
               /^(FOR MEDITATION|ASK YOURSELF):\s*/i,
               "",
             ),
-            references: med.refs,
+            references: toRefs(med.refs),
           });
         }
       } else if (partNum === 2) {
@@ -341,7 +445,7 @@ function parseWeekPage(
             kind: "gemsPreset",
             subheading: "Treasures · Spiritual Gems",
             sourceText: preset.text,
-            references: preset.refs,
+            references: toRefs(preset.refs),
           });
         }
         items.push({
@@ -360,7 +464,7 @@ function parseWeekPage(
         kind: "ministryPart",
         subheading: `Ministry · Part ${partNum ?? "?"} · ${partTitleClean}`,
         sourceText: bodyText,
-        references: p.paragraphs.flatMap((x) => x.refs),
+        references: toRefs(p.paragraphs.flatMap((x) => x.refs)),
         scenarioTag: extractScenarioTag(bodyText),
       });
     } else if (p.section === "living") {
@@ -376,7 +480,7 @@ function parseWeekPage(
             kind: "cbs",
             subheading: "Living · Congregation Bible Study",
             sourceText: assign,
-            references: assignP?.refs ?? [],
+            references: toRefs(assignP?.refs ?? []),
           });
         }
       } else {
@@ -388,7 +492,7 @@ function parseWeekPage(
             kind: "livingSubQuestion",
             subheading: `Living · ${partTitleClean} · Q${i + 1}`,
             sourceText: q.text,
-            references: q.refs,
+            references: toRefs(q.refs),
           });
         });
       }
@@ -455,7 +559,31 @@ export async function extractOclmWeeksFromEpub(
 
   for (const file of candidates) {
     const xhtml = await zip.files[file].async("string");
-    const res = parseWeekPage(xhtml, file, index, issueYear);
+    // Companion file: same basename with the `-extracted.xhtml`
+    // suffix. Parse its publication-prose blocks once and pass them
+    // in so each reference on this week gets its matching verbatim
+    // prose attached.
+    const extractedName = file.replace(/\.xhtml$/i, "-extracted.xhtml");
+    let referenceProseById: Record<string, string> = {};
+    if (zip.files[extractedName]) {
+      try {
+        const extractedXhtml =
+          await zip.files[extractedName].async("string");
+        referenceProseById = parseExtractedProse(
+          cheerio.load(extractedXhtml, { xml: false }),
+        );
+      } catch {
+        // Fall through — refs without prose still get the citation
+        // chip in the UI; only the AI-grounding payload is missing.
+      }
+    }
+    const res = parseWeekPage(
+      xhtml,
+      file,
+      index,
+      issueYear,
+      referenceProseById,
+    );
     if ("reason" in res) {
       // Only surface skips that aren't the body-class filter — those
       // are cover/TOC pages the admin doesn't care about.

@@ -15,7 +15,7 @@ interface OclmItem {
   kind: string;
   subheading: string;
   sourceText: string;
-  references: string[];
+  references: Array<{ citation: string; prose?: string }>;
   scenarioTag?: string;
 }
 
@@ -293,6 +293,16 @@ export default function NewOclmEpubFlow({ onBack }: { onBack: () => void }) {
                   </div>
                   <div className="text-xs text-zinc-500 mt-0.5">
                     {w.items.length} items
+                    {(() => {
+                      const grounded = w.items.reduce(
+                        (n, it) =>
+                          n + it.references.filter((r) => r.prose).length,
+                        0,
+                      );
+                      return grounded > 0 ? (
+                        <> · {grounded} refs grounded</>
+                      ) : null;
+                    })()}
                     {w.cbsAssignment && <> · CBS: {w.cbsAssignment}</>}
                   </div>
                 </div>

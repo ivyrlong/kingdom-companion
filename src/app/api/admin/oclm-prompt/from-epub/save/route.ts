@@ -25,12 +25,17 @@ async function authorize() {
   return session;
 }
 
+const referenceSchema = z.object({
+  citation: z.string().min(1),
+  prose: z.string().optional(),
+});
+
 const itemSchema = z.object({
   key: z.string().min(1),
   kind: z.string().min(1),
   subheading: z.string().min(1),
   sourceText: z.string(),
-  references: z.array(z.string()).default([]),
+  references: z.array(referenceSchema).default([]),
   scenarioTag: z.string().optional(),
 });
 

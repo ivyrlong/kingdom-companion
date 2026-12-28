@@ -38,10 +38,25 @@ const ITEM_RULES: Record<OclmItemKind, string> = {
 
 function describeItem(item: OclmItem): string {
   const scen = item.scenarioTag ? ` · ${item.scenarioTag}` : "";
-  const refs = item.references.length
-    ? `  refs: ${item.references.join(" | ")}`
+  const citations = item.references.map((r) => r.citation);
+  const refs = citations.length
+    ? `  refs: ${citations.join(" | ")}`
     : "";
-  return `  ${item.key}  [${item.kind}${scen}]\n    ${item.sourceText}${refs ? "\n" + refs : ""}`;
+  // Verbatim publication prose for each cited reference, pulled
+  // from the workbook EPUB's own companion -extracted.xhtml. Only
+  // publication refs land here — scripture is already grounded by
+  // the week-level BIBLE READING block.
+  const proseBlocks = item.references
+    .filter((r) => r.prose && r.prose.trim())
+    .map(
+      (r) =>
+        `    [${r.citation}]\n${(r.prose ?? "").replace(/^/gm, "      ")}`,
+    )
+    .join("\n");
+  const proseSection = proseBlocks
+    ? `\n  reference prose (verbatim — ground your answer in these words):\n${proseBlocks}`
+    : "";
+  return `  ${item.key}  [${item.kind}${scen}]\n    ${item.sourceText}${refs ? "\n" + refs : ""}${proseSection}`;
 }
 
 export function buildOclmBatchPrompt(weeks: OclmWeekDraft[]): string {
@@ -70,9 +85,9 @@ ${(Object.keys(ITEM_RULES) as OclmItemKind[])
 ${sections}
 
 Rules — follow all of them for every entry:
-- GROUND EVERY ANSWER IN THE SPECIFIC BIBLE VERSES THE ITEM CITES. If the item's \`refs\` include verses from this week's Bible reading, your answer MUST stay close to what those verses actually say (the verbatim text is in the BIBLE READING block above — use it). Do not answer with a generic lesson that could apply to any passage; answer *this* question about *these* verses.
-- If the item cites a publication (e.g. "w22.11 2-3 ¶2-4", "rr 63, ftn.", "lmd lesson 7 point 4"), you do NOT have the publication's prose and must not invent what it says. Answer from the Bible verses in the same item, and acknowledge the publication cite in the attribution of the thought (e.g. "As this week's Watchtower discusses…") without claiming to quote it.
-- DO NOT quote or paraphrase the body prose of any Watchtower, Awake!, brochure, or other JW publication, even if you remember one. Give scriptural reasoning in your own words.
+- GROUND EVERY ANSWER IN THE SOURCE MATERIAL ATTACHED TO THAT ITEM. For Bible verses, use the BIBLE READING block above. For publication references (w22.11, rr, lmd, lff, jy, etc.), use the "reference prose" block that sits beneath the item — that block is the Watch Tower publication's own words on the paragraph the workbook cites. Your answer MUST align with what those words teach; do not invent a lesson the publication doesn't make, and do not drift to a more generic application.
+- DO NOT quote the publication prose back verbatim in your \`answer\`, \`options\`, or \`simplifiedAnswer\`. The prose is for your grounding only. Paraphrase the idea in your own words, cite the Bible verses it points to, and let the reader open the publication on their own device for the exact wording.
+- Where an item has no attached reference prose, answer from the Bible verses in the same item and stay general about the publication's framing.
 - Use JW vocabulary: "Jehovah" (never "the Lord" alone when Jehovah is meant), "brothers and sisters", "the congregation", "the ministry", "field service", "the Kingdom".
 - No cross imagery and never the word "cross". If Jesus' death comes up, write "Jesus' death", "the ransom", or "the upright stake".
 - No Caleb & Sophia or any other copyrighted children's series characters.
