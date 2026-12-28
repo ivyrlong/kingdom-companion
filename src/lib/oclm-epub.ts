@@ -62,6 +62,12 @@ export interface OclmReference {
    *  scripture (we inject the full Bible reading at the week level
    *  instead) and for anchors the companion file didn't carry. */
   prose?: string;
+  /** Study questions already embedded in the publication's prose
+   *  ("1-2. What does the book of Ezekiel reveal about Jehovah's
+   *  name?" and the like). Present when the parser finds any;
+   *  otherwise empty/undefined. CBS packs use these as the pack's
+   *  actual questions instead of letting the AI invent review Qs. */
+  embeddedQuestions?: Array<{ label: string; question: string }>;
 }
 
 export interface OclmItem {
@@ -244,6 +250,51 @@ function trimExtPubRef(raw: string): string {
   return parts[0].trim();
 }
 
+/** Pull the study questions that a JW study-book publication already
+ *  embeds inside each paragraph — "1-2. What does the book of
+ *  Ezekiel reveal about Jehovah's name?", "7. What do we know about
+ *  the prophet Ezekiel?", etc. For CBS packs these ARE the week's
+ *  questions; the AI's job becomes answering each at three tiers,
+ *  not inventing review Qs from scratch.
+ *
+ *  Heuristic: anchor on a label (`N.` or `N-M.`) that sits at a
+ *  sentence boundary (start-of-prose, or preceded by `.` / `?` /
+ *  `!` / `)`) and is followed by a capital letter. Slice between
+ *  consecutive labels, then take up to the first `?` (preferred —
+ *  catches context-plus-question lines like "Uriah was a Hittite.
+ *  So why was he part of David's army?") or the first full sentence
+ *  as a fallback (for imperative prompts like "Describe the
+ *  occasion of sheepshearing"). */
+function extractEmbeddedStudyQuestions(
+  prose: string,
+): Array<{ label: string; question: string }> {
+  const body = prose.replace(/^\s*\*\*\*[^*]+\*\*\*\s*/, "");
+  const anchor = /(?:^|[.?!)]\s+)(\d+(?:-\d+)?)\.\s+(?=[A-Z])/g;
+  const hits: Array<{ index: number; labelEnd: number; label: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = anchor.exec(body)) !== null) {
+    hits.push({
+      index: m.index + (m[0].length - m[1].length - 2),
+      labelEnd: anchor.lastIndex,
+      label: m[1],
+    });
+  }
+  return hits.map((h, i) => {
+    const sliceEnd = Math.min(
+      i + 1 < hits.length ? hits[i + 1].index : body.length,
+      h.labelEnd + 500,
+    );
+    const region = body.slice(h.labelEnd, sliceEnd);
+    const qMatch = region.match(/^([^?]{10,500}?\?)/);
+    if (qMatch) return { label: h.label, question: qMatch[1].trim() };
+    const impMatch = region.match(/^([^.!]{10,500}[.!])/);
+    return {
+      label: h.label,
+      question: (impMatch ? impMatch[1] : region.slice(0, 200)).trim(),
+    };
+  });
+}
+
 /** Extract the pcitationN fragment from a workbook anchor's href, or
  *  null if the href doesn't follow the pattern. The workbook packages
  *  every external reference as `href="NNNNNN-extracted.xhtml#pcitationN"`. */
@@ -342,13 +393,19 @@ function parseWeekPage(
   /** Convert raw anchors into the exported OclmReference shape,
    *  attaching the publication's verbatim prose when the anchor
    *  pointed at the companion `-extracted.xhtml`'s `pcitationN`
-   *  block. Keeps every anchor (even unresolved ones) so the UI
-   *  still shows the citation text to the reader. */
+   *  block, and extracting any study questions the publication
+   *  already provides inside that prose. Keeps every anchor (even
+   *  unresolved ones) so the UI still shows the citation text to
+   *  the reader. */
   const toRefs = (raw: RawRef[]): OclmReference[] =>
     raw.map((r) => {
       const id = anchorToCitationId(r.anchorHref);
       const prose = id ? referenceProseById[id] : undefined;
-      return prose ? { citation: r.citation, prose } : { citation: r.citation };
+      if (!prose) return { citation: r.citation };
+      const embedded = extractEmbeddedStudyQuestions(prose);
+      return embedded.length > 0
+        ? { citation: r.citation, prose, embeddedQuestions: embedded }
+        : { citation: r.citation, prose };
     });
   const parts: PartAccumulator[] = [];
   let section: PartAccumulator["section"] = "other";

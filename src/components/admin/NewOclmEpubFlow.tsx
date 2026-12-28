@@ -15,7 +15,11 @@ interface OclmItem {
   kind: string;
   subheading: string;
   sourceText: string;
-  references: Array<{ citation: string; prose?: string }>;
+  references: Array<{
+    citation: string;
+    prose?: string;
+    embeddedQuestions?: Array<{ label: string; question: string }>;
+  }>;
   scenarioTag?: string;
 }
 

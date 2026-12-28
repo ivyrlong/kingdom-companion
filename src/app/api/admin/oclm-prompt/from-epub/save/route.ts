@@ -28,6 +28,9 @@ async function authorize() {
 const referenceSchema = z.object({
   citation: z.string().min(1),
   prose: z.string().optional(),
+  embeddedQuestions: z
+    .array(z.object({ label: z.string(), question: z.string() }))
+    .optional(),
 });
 
 const itemSchema = z.object({

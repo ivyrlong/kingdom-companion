@@ -33,7 +33,7 @@ const ITEM_RULES: Record<OclmItemKind, string> = {
     "Rewrite as: 'What might you say in this scenario?' The `options[]` must be THREE DIFFERENT opening lines a child or teen could use in that scenario, keyed to the scenario tag. `simplifiedAnswer` is the little-ones version (one sentence, a friendly opener). `answer` is a paragraph walking through the ideal conversation arc for the scenario.",
   livingSubQuestion:
     "The item text is already a discussion question. Answer it at three tiers.",
-  cbs: "The attached reference prose IS the paragraph assignment — the actual words of the gwt / wcg / other-book paragraphs the family will study together. Read it carefully and produce THREE review questions, each one tied to a DIFFERENT paragraph or section of the attached prose (don't let all three target paragraph 1; spread across the whole assignment, and include the box/sidebar when one is attached). Each question is its own JSON entry (same item key, distinct entryIdx 0/1/2). Answers paraphrase the point the paragraph actually makes — NEVER a generic review of the Bible book's overall theme. If the prose says Ezekiel's commission was given in 613 B.C.E., the question must be about *that specific point*, not 'what can we learn from Ezekiel's example?'. Still don't quote the prose back verbatim — paraphrase and cite the Bible verses the paragraph points to.",
+  cbs: "The attached reference prose IS the paragraph assignment and already contains study questions the publication itself provides (shown as 'Embedded study questions' below the sourceText). Produce ONE JSON entry per embedded question, in the SAME order they appear, with entryIdx 0, 1, 2… matching that position. DO NOT invent new questions, DO NOT re-word them beyond light tightening — the embedded wording is what the family will study together. Your job is only to ANSWER each embedded question at three tiers, strictly from the paragraph(s) the question covers (the labels like ¶1-2 / ¶7 tell you which paragraph of the prose to answer from). Still don't quote the prose back verbatim — paraphrase and cite the Bible verses the paragraph points to.",
 };
 
 function describeItem(item: OclmItem): string {
@@ -41,6 +41,23 @@ function describeItem(item: OclmItem): string {
   const citations = item.references.map((r) => r.citation);
   const refs = citations.length
     ? `  refs: ${citations.join(" | ")}`
+    : "";
+  // Embedded publication questions (CBS mostly) — surface these on
+  // their own line so the AI sees exactly which questions to answer
+  // and in what order. entryIdx must match position here.
+  const embedded = item.references.flatMap((r) =>
+    (r.embeddedQuestions ?? []).map((q) => ({
+      citation: r.citation,
+      ...q,
+    })),
+  );
+  const embeddedSection = embedded.length
+    ? `\n  Embedded study questions (answer EACH as a separate entry; entryIdx 0..${embedded.length - 1} matches this order):\n${embedded
+        .map(
+          (q, i) =>
+            `    [${i}] ¶${q.label} — ${q.question}  (from ${q.citation})`,
+        )
+        .join("\n")}`
     : "";
   // Verbatim publication prose for each cited reference, pulled
   // from the workbook EPUB's own companion -extracted.xhtml. Only
@@ -56,7 +73,7 @@ function describeItem(item: OclmItem): string {
   const proseSection = proseBlocks
     ? `\n  reference prose (verbatim — ground your answer in these words):\n${proseBlocks}`
     : "";
-  return `  ${item.key}  [${item.kind}${scen}]\n    ${item.sourceText}${refs ? "\n" + refs : ""}${proseSection}`;
+  return `  ${item.key}  [${item.kind}${scen}]\n    ${item.sourceText}${refs ? "\n" + refs : ""}${embeddedSection}${proseSection}`;
 }
 
 export function buildOclmBatchPrompt(weeks: OclmWeekDraft[]): string {
@@ -101,8 +118,8 @@ Three-tier audience model for each entry:
 For EACH entry, output:
 - "week": number — the week's index.
 - "key": string — the item's key, exactly as given above.
-- "entryIdx": number — 0 unless this item produces multiple entries (cbs → 0, 1, 2).
-- "question": string — the question the user will see. For items the EPUB already phrases as a question, keep it close to that text (tightened as needed). For declarative items (talkSubPoint, ministryPart, cbs), compose the question per the per-kind rule above.
+- "entryIdx": number — 0 unless this item produces multiple entries. For a cbs item with N embedded study questions, produce one entry per question and match entryIdx 0..N-1 to the order shown in the "Embedded study questions" list.
+- "question": string — the question the user will see. For items the EPUB already phrases as a question (meditation, livingSubQuestion, gemsPreset), keep it close to that text (tightened as needed). For cbs, you may leave this blank — the applier overrides it with the embedded publication wording. For declarative items (talkSubPoint, ministryPart), compose the question per the per-kind rule above.
 - "answer": string — paragraph-length (3-6 sentences) adult answer in your own words.
 - "simplifiedAnswer": string — 1-2 sentences for a 4-7 year old. Short, concrete, no jargon.
 - "keyWords": string[] — 3-6 single words that belong in a strong comment on this question.
@@ -295,7 +312,21 @@ export function applyOclmBatchResponse(
       if (!item) continue; // unknown key — AI hallucinated
       seenKeys.add(key);
 
-      const question = toStr(e.question) || item.sourceText;
+      // CBS packs use the publication's own embedded study questions,
+      // indexed in the same flat order they appear in the prompt.
+      // When an embedded question exists at this entryIdx, override
+      // the AI's `question` field with the publication's wording.
+      const embeddedFlat = item.references.flatMap(
+        (r) => r.embeddedQuestions ?? [],
+      );
+      const entryIdx =
+        typeof e.entryIdx === "number" && e.entryIdx >= 0
+          ? e.entryIdx
+          : 0;
+      const embedded = embeddedFlat[entryIdx];
+      const question = embedded
+        ? embedded.question
+        : toStr(e.question) || item.sourceText;
       const answer = toStr(e.answer);
       const simplifiedAnswer = toStr(e.simplifiedAnswer);
       const keyWords = toStrArr(e.keyWords);
@@ -306,27 +337,46 @@ export function applyOclmBatchResponse(
         scriptureRef: r,
       }));
 
+      // Distinguish each CBS entry in the study panel by its
+      // paragraph label; non-CBS items keep the item subheading as-is.
+      const subheading = embedded
+        ? `${item.subheading} · ¶${embedded.label}`
+        : item.subheading;
       const q: OclmBuiltQuestion = {
         question,
-        subheading: item.subheading,
+        subheading,
       };
       if (answer) q.answer = answer;
       if (simplifiedAnswer) q.simplifiedAnswer = simplifiedAnswer;
       if (keyWords.length) q.keyWords = keyWords;
       if (options.length) q.options = options;
       if (refs.length) q.references = refs;
+      // Stash the originating item key + entryIdx so we can sort by
+      // EPUB order (and by entryIdx within the same item). Stripped
+      // after the sort — not persisted on the pack.
+      (q as { __itemKey?: string }).__itemKey = key;
+      (q as { __entryIdx?: number }).__entryIdx = entryIdx;
       questions.push(q);
     }
 
-    // Preserve EPUB order so the pack reads in meeting order.
+    // Preserve EPUB order so the pack reads in meeting order; within
+    // a single item (CBS with multiple embedded Qs), preserve
+    // entryIdx so the publication's paragraph order holds.
     const orderIndex = new Map(week.items.map((it, i) => [it.key, i]));
     questions.sort((a, b) => {
-      // subheading maps 1:1 to item key via the find() above, but we
-      // stored subheading not key — regen the key by looking back.
-      const aKey = week.items.find((i) => i.subheading === a.subheading)?.key ?? "";
-      const bKey = week.items.find((i) => i.subheading === b.subheading)?.key ?? "";
-      return (orderIndex.get(aKey) ?? 0) - (orderIndex.get(bKey) ?? 0);
+      const aKey = (a as { __itemKey?: string }).__itemKey ?? "";
+      const bKey = (b as { __itemKey?: string }).__itemKey ?? "";
+      const aOrd = orderIndex.get(aKey) ?? 0;
+      const bOrd = orderIndex.get(bKey) ?? 0;
+      if (aOrd !== bOrd) return aOrd - bOrd;
+      const aIdx = (a as { __entryIdx?: number }).__entryIdx ?? 0;
+      const bIdx = (b as { __entryIdx?: number }).__entryIdx ?? 0;
+      return aIdx - bIdx;
     });
+    for (const q of questions) {
+      delete (q as { __itemKey?: string }).__itemKey;
+      delete (q as { __entryIdx?: number }).__entryIdx;
+    }
 
     const missingKeys = week.items
       .map((i) => i.key)
