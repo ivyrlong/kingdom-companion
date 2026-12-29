@@ -216,13 +216,17 @@ function useCelebrate(): [boolean, () => void] {
 
 /** What to print on each pagination pill — the paragraph number from
  *  the question's leading marker (e.g. "1-2", "6(a)"), falling back to
- *  the list index if there's no marker so the pill is never empty. */
-function paragraphLabel(question: string, index: number): string {
-  const { paragraph } = splitParagraph(question);
+ *  a "· ¶…" suffix on the subheading (how CBS items carry their gwt
+ *  paragraph label), and finally to the list index so the pill is never
+ *  empty. */
+function paragraphLabel(q: StudyQuestion, index: number): string {
+  const { paragraph } = splitParagraph(q.question);
   if (paragraph) return paragraph;
   // Capture "6(a)", "7(b)" style sub-markers that don't end in a period.
-  const sub = question.match(/^\s*(\d+\([a-h]\))/i);
+  const sub = q.question.match(/^\s*(\d+\([a-h]\))/i);
   if (sub) return sub[1];
+  const subheadingPara = q.subheading?.match(/·\s*¶\s*([^·]+?)\s*$/)?.[1];
+  if (subheadingPara) return subheadingPara;
   return String(index + 1);
 }
 
@@ -259,9 +263,9 @@ function ParagraphNav({
                   ? "bg-violet-600 dark:bg-violet-500 text-white border-violet-600 dark:border-violet-500"
                   : "bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300 border-transparent hover:bg-violet-200 dark:hover:bg-violet-900/50"
               }`}
-              title={`Paragraph ${paragraphLabel(q.question, i)}`}
+              title={`Paragraph ${paragraphLabel(q, i)}`}
             >
-              ¶{paragraphLabel(q.question, i)}
+              ¶{paragraphLabel(q, i)}
             </button>
           );
         })}
@@ -576,11 +580,16 @@ export default function WatchtowerStudyPanel(
             {sectionQuestions.map((q, localI) => {
               const i = activeSectionGlobalIndexes[localI];
               // Section-restart numbering: within each section the shown
-              // "N." restarts at 1. For CBS questions (which carry a
-              // leading "¶N" marker from the gwt paragraph), the marker
-              // IS the number — so the shown N matches the paragraph.
+              // "N." restarts at 1. For CBS questions the applier stashes
+              // the gwt paragraph label on the subheading (e.g.
+              // "Living · Congregation Bible Study · ¶1-2"); older paths
+              // put it as a leading "1-2." marker on the question text.
+              // Either way, when a paragraph label is present it IS the
+              // number, so the on-screen "N." matches the published study.
               const { paragraph: leadingPara } = splitParagraph(q.question);
-              const displayNumber = leadingPara ?? String(localI + 1);
+              const subheadingPara = q.subheading?.match(/·\s*¶\s*([^·]+?)\s*$/)?.[1];
+              const displayNumber =
+                leadingPara ?? subheadingPara ?? String(localI + 1);
               return (
                 <div
                   key={i}
