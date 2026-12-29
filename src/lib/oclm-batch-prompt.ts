@@ -36,40 +36,11 @@ const ITEM_RULES: Record<OclmItemKind, string> = {
   cbs: "The attached reference prose IS the paragraph assignment and already contains study questions the publication itself provides (shown as 'Embedded study questions' below the sourceText). Produce ONE JSON entry per embedded question, in the SAME order they appear, with entryIdx 0, 1, 2… matching that position. DO NOT invent new questions, DO NOT re-word them beyond light tightening — the embedded wording is what the family will study together. Your job is only to ANSWER each embedded question at three tiers, strictly from the paragraph(s) the question covers (the labels like ¶1-2 / ¶7 tell you which paragraph of the prose to answer from). Still don't quote the prose back verbatim — paraphrase and cite the Bible verses the paragraph points to.",
 };
 
-/**
- * True when the item has at least one reference that ships verbatim
- * publication prose. Used to detect "video-only" Living discussions
- * — which arrive as a bare question with no grounding text the AI
- * could answer from — and leave those answers blank in the pack so
- * the family fills them in after watching the video rather than
- * reading made-up answers.
- */
-function hasGroundingProse(item: OclmItem): boolean {
-  return item.references.some((r) => !!r.prose && r.prose.trim().length > 0);
-}
-
-/** Items the panel should render as "no answer written yet" so the
- *  user types their own after watching the referenced video.
- *  Scoped to livingSubQuestion (the kind that hosts the video-driven
- *  Christian-Living discussions) without any grounding prose. */
-function isUngroundedVideoItem(item: OclmItem): boolean {
-  return item.kind === "livingSubQuestion" && !hasGroundingProse(item);
-}
-
 function describeItem(item: OclmItem): string {
   const scen = item.scenarioTag ? ` · ${item.scenarioTag}` : "";
   const citations = item.references.map((r) => r.citation);
   const refs = citations.length
     ? `  refs: ${citations.join(" | ")}`
-    : "";
-  // Video-driven Living discussion items — the EPUB gives us the
-  // question only ("After watching the VIDEO, how would you handle
-  // …"); the AI has no way to know what the video shows. Tell it to
-  // return empty strings so the family fills the answer in after
-  // watching, instead of reading a generic invented one. The applier
-  // enforces this too as a safety net.
-  const ungroundedVideoNote = isUngroundedVideoItem(item)
-    ? "\n  VIDEO ITEM — the family watches a video we have no transcript of. Keep `question` as-is, but set `answer`, `simplifiedAnswer`, `keyWords`, `options` to empty strings / empty arrays. `references` can stay empty too."
     : "";
   // Embedded publication questions — surface these so the AI sees
   // exactly which questions to answer and in what order. Only the
@@ -109,7 +80,7 @@ function describeItem(item: OclmItem): string {
   const proseSection = proseBlocks
     ? `\n  reference prose (verbatim — ground your answer in these words):\n${proseBlocks}`
     : "";
-  return `  ${item.key}  [${item.kind}${scen}]\n    ${item.sourceText}${refs ? "\n" + refs : ""}${embeddedSection}${proseSection}${ungroundedVideoNote}`;
+  return `  ${item.key}  [${item.kind}${scen}]\n    ${item.sourceText}${refs ? "\n" + refs : ""}${embeddedSection}${proseSection}`;
 }
 
 export function buildOclmBatchPrompt(weeks: OclmWeekDraft[]): string {
@@ -367,15 +338,10 @@ export function applyOclmBatchResponse(
       const question = embedded
         ? embedded.question
         : toStr(e.question) || item.sourceText;
-      // Video-driven discussion items: we have no transcript so the
-      // AI can't honestly answer. Force-blank the answer fields no
-      // matter what the response says — the family writes their own
-      // after watching. Mirrors the prompt-side instruction.
-      const forceBlank = isUngroundedVideoItem(item);
-      const answer = forceBlank ? "" : toStr(e.answer);
-      const simplifiedAnswer = forceBlank ? "" : toStr(e.simplifiedAnswer);
-      const keyWords = forceBlank ? [] : toStrArr(e.keyWords);
-      const options = forceBlank ? [] : toStrArr(e.options);
+      const answer = toStr(e.answer);
+      const simplifiedAnswer = toStr(e.simplifiedAnswer);
+      const keyWords = toStrArr(e.keyWords);
+      const options = toStrArr(e.options);
       const refs = toStrArr(e.references).map((r) => ({
         type: "scripture" as const,
         label: r,
