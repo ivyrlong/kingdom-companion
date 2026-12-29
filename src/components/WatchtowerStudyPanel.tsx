@@ -466,17 +466,54 @@ export default function WatchtowerStudyPanel(
   const multiSection = sectionGroups.length > 1;
 
   const [activeSectionIdx, setActiveSectionIdx] = useState(0);
-  const activeSectionGlobalIndexes =
+  const sectionGlobalIndexes =
     sectionGroups[activeSectionIdx]?.indexes ??
     questions.map((_, i) => i);
-  const sectionQuestions = activeSectionGlobalIndexes.map(
-    (gi) => questions[gi],
-  );
+
+  // Within a section the OCLM agenda has distinct numbered items:
+  // for Treasures that's the week's talk, "Spiritual Gems", and
+  // "Bible Reading"; for Ministry it's each part by its title; for
+  // Living it's each talk + "Congregation Bible Study". The EPUB
+  // parser emits each item with its agenda-item title as the
+  // subheading's second segment (so all questions belonging to the
+  // same agenda line share that segment). Group by that segment to
+  // drive a secondary pill row — selecting a part shows only its
+  // questions in the pager, matching the agenda one-to-one.
+  //
+  // Back-compat: an older parser wrote "Ministry · Part N · <title>"
+  // for ministry items; if segment[1] looks like "Part N" and a
+  // segment[2] exists, use that as the group label instead.
+  const partLabel = useCallback((sub: string | undefined) => {
+    if (!sub) return "";
+    const segs = sub.split(" · ").map((s) => s.trim());
+    const seg1 = segs[1] ?? "";
+    if (/^Part\s+\d+$/i.test(seg1) && segs[2]) return segs[2];
+    return seg1;
+  }, []);
+  const partGroups = useMemo(() => {
+    const map = new Map<string, number[]>();
+    sectionGlobalIndexes.forEach((gi) => {
+      const q = questions[gi];
+      const label = kind === "oclm" ? partLabel(q.subheading) : "";
+      const key = label || "";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(gi);
+    });
+    return [...map.entries()].map(([name, indexes]) => ({ name, indexes }));
+  }, [sectionGlobalIndexes, questions, kind, partLabel]);
+  const multiPart = partGroups.length > 1;
+
+  const [activePartIdx, setActivePartIdx] = useState(0);
+  const activeGlobalIndexes = multiPart
+    ? partGroups[Math.min(activePartIdx, partGroups.length - 1)]?.indexes ??
+      sectionGlobalIndexes
+    : sectionGlobalIndexes;
+  const sectionQuestions = activeGlobalIndexes.map((gi) => questions[gi]);
 
   // Carousel index for Youth + Adult: one question shown at a time within
-  // the active section. Little Ones manages its own idx. Section-switch
-  // button handlers reset localIdx to 0 explicitly; clamp here guards
-  // the question list shrinking from underneath us.
+  // the active section + part. Little Ones manages its own idx.
+  // Section/part switch handlers reset localIdx to 0 explicitly; the
+  // clamp here guards the question list shrinking from underneath us.
   const [localIdx, setLocalIdx] = useState(0);
   const idx =
     sectionQuestions.length > 0
@@ -549,6 +586,7 @@ export default function WatchtowerStudyPanel(
                   key={s.name}
                   onClick={() => {
                     setActiveSectionIdx(i);
+                    setActivePartIdx(0);
                     setLocalIdx(0);
                   }}
                   className={`px-3 py-1.5 rounded-md text-sm font-medium transition ${
@@ -566,6 +604,34 @@ export default function WatchtowerStudyPanel(
             </div>
           )}
 
+          {/* Secondary pill row — one per distinct agenda line in the
+              active section (e.g. the week's Treasures talk,
+              Spiritual Gems, Bible Reading). Only drawn when the
+              section has 2+ parts; selecting one filters the pager
+              + ¶ nav to just that part's questions so the answer
+              list below matches the agenda item one-to-one. */}
+          {multiPart && (
+            <div className="flex flex-wrap gap-1 mb-3">
+              {partGroups.map((p, i) => (
+                <button
+                  key={p.name || `part-${i}`}
+                  onClick={() => {
+                    setActivePartIdx(i);
+                    setLocalIdx(0);
+                  }}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border transition ${
+                    i === activePartIdx
+                      ? "bg-coral-100 dark:bg-coral-900/30 text-coral-700 dark:text-coral-300 border-coral-300 dark:border-coral-700"
+                      : "bg-white dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700 hover:text-zinc-700 dark:hover:text-zinc-200"
+                  }`}
+                >
+                  {p.name || "Part"}{" "}
+                  <span className="opacity-70">({p.indexes.length})</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <ParagraphNav
             questions={sectionQuestions}
             activeIndex={idx}
@@ -578,7 +644,7 @@ export default function WatchtowerStudyPanel(
               switches; we iterate section-local but render by global. */}
           <div>
             {sectionQuestions.map((q, localI) => {
-              const i = activeSectionGlobalIndexes[localI];
+              const i = activeGlobalIndexes[localI];
               // Section-restart numbering: within each section the shown
               // "N." restarts at 1. For CBS questions the applier stashes
               // the gwt paragraph label on the subheading (e.g.

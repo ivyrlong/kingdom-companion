@@ -513,7 +513,11 @@ function parseWeekPage(
           items.push({
             key: `${index}.treasures.meditation`,
             kind: "meditation",
-            subheading: "Treasures · Meditation",
+            // Meditation belongs to the same agenda item as the
+            // talk sub-points, so share the talk title as segment[1]
+            // and let the study panel's secondary pill row group
+            // them under one tab.
+            subheading: `Treasures · ${partTitleClean} · Meditation`,
             sourceText: med.text.replace(
               /^(FOR MEDITATION|ASK YOURSELF):\s*/i,
               "",
@@ -536,7 +540,11 @@ function parseWeekPage(
         items.push({
           key: `${index}.treasures.gemsOpen`,
           kind: "gemsOpen",
-          subheading: "Treasures · Find Your Own Gems",
+          // "Find Your Own Gems" is the open-ended half of the
+          // Spiritual Gems agenda item, not a separate section —
+          // group under the same segment[1] so the pill row shows
+          // one tab labeled "Spiritual Gems" covering both.
+          subheading: "Treasures · Spiritual Gems · Find Your Own",
           sourceText: bibleReadingRange,
           references: [],
         });
@@ -547,7 +555,12 @@ function parseWeekPage(
       items.push({
         key: `${index}.ministry.${partNum ?? items.length}`,
         kind: "ministryPart",
-        subheading: `Ministry · Part ${partNum ?? "?"} · ${partTitleClean}`,
+        // Ministry items are each their own agenda line
+        // ("Starting a Conversation", "Making Disciples", …).
+        // Put the part title as segment[1] so the pill row keys
+        // directly off it; the "Part N" prefix is redundant with
+        // the agenda ordering the pack already preserves.
+        subheading: `Ministry · ${partTitleClean}`,
         sourceText: bodyText,
         references: toRefs(p.paragraphs.flatMap((x) => x.refs)),
         scenarioTag: extractScenarioTag(bodyText),
