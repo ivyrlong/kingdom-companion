@@ -575,6 +575,12 @@ export default function WatchtowerStudyPanel(
           <div>
             {sectionQuestions.map((q, localI) => {
               const i = activeSectionGlobalIndexes[localI];
+              // Section-restart numbering: within each section the shown
+              // "N." restarts at 1. For CBS questions (which carry a
+              // leading "¶N" marker from the gwt paragraph), the marker
+              // IS the number — so the shown N matches the paragraph.
+              const { paragraph: leadingPara } = splitParagraph(q.question);
+              const displayNumber = leadingPara ?? String(localI + 1);
               return (
                 <div
                   key={i}
@@ -584,6 +590,7 @@ export default function WatchtowerStudyPanel(
                   {isYouth ? (
                     <YouthQuestion
                       index={i}
+                      displayNumber={displayNumber}
                       packId={props.packId}
                       q={q}
                       allAnswers={questions.map((x) => x.answer)}
@@ -594,6 +601,7 @@ export default function WatchtowerStudyPanel(
                   ) : (
                     <AdultQuestion
                       index={i}
+                      displayNumber={displayNumber}
                       packId={props.packId}
                       q={q}
                       packScriptures={props.scriptures ?? []}
@@ -881,6 +889,7 @@ function LittlesStudy({
 
 function YouthQuestion({
   index,
+  displayNumber,
   packId,
   q,
   allAnswers,
@@ -889,6 +898,10 @@ function YouthQuestion({
   live,
 }: {
   index: number;
+  /** What to print in the question's "N." slot. Section-local index
+   *  for non-CBS items (restarts at 1 per Treasures/Ministry/Living),
+   *  or the gwt paragraph marker for CBS. */
+  displayNumber: string;
   packId: string;
   q: StudyQuestion;
   allAnswers: string[];
@@ -1048,7 +1061,7 @@ function YouthQuestion({
     setStatus("");
   };
 
-  const { paragraph, text } = splitParagraph(q.question);
+  const { text } = splitParagraph(q.question);
   const hasParagraphAnswer = !!q.answer.trim();
   const scriptureMatches = useMemo(
     () => matchPackScriptures(q.question, packScriptures),
@@ -1082,12 +1095,7 @@ function YouthQuestion({
     <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5">
       <div className="flex items-start justify-between gap-3 mb-2">
         <p className="font-semibold text-zinc-900 dark:text-zinc-50 flex-1">
-          <span className="text-zinc-400 mr-1">{index + 1}.</span>
-          {paragraph && (
-            <span className="inline-block mr-2 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300 align-middle">
-              ¶{paragraph}
-            </span>
-          )}
+          <span className="text-zinc-400 mr-1">{displayNumber}.</span>
           {text}
         </p>
         {/* Reveal links are available in BOTH study and live mode, but
@@ -1310,6 +1318,7 @@ function YouthQuestion({
 
 function AdultQuestion({
   index,
+  displayNumber,
   packId,
   q,
   packScriptures,
@@ -1317,6 +1326,8 @@ function AdultQuestion({
   live,
 }: {
   index: number;
+  /** What to print in the question's "N." slot. See YouthQuestion. */
+  displayNumber: string;
   packId: string;
   q: StudyQuestion;
   packScriptures: Array<{ reference: string; text: string }>;
@@ -1385,7 +1396,7 @@ function AdultQuestion({
     };
   }, [beaconFlush]);
 
-  const { paragraph, text } = splitParagraph(q.question);
+  const { text } = splitParagraph(q.question);
 
   // Same "has an answer" rule as the youth panel: typed, picked, or
   // explicitly promoted via "Use this as my answer". No live-mode
@@ -1408,12 +1419,7 @@ function AdultQuestion({
     <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-5">
       <div className="flex items-start justify-between gap-3">
         <p className="font-semibold text-zinc-900 dark:text-zinc-50 flex-1">
-          <span className="text-zinc-400 mr-1">{index + 1}.</span>
-          {paragraph && (
-            <span className="inline-block mr-2 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300 align-middle">
-              ¶{paragraph}
-            </span>
-          )}
+          <span className="text-zinc-400 mr-1">{displayNumber}.</span>
           {text}
         </p>
         {(hasAnswer || scriptureMatches.length > 0) && (
