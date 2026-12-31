@@ -59,8 +59,15 @@ const VALID_ROLES = new Set([
   "child-boy",
 ]);
 
+/**
+ * Strip trailing image extensions from a filename, handling the
+ * accidental double extension ("sticker-bible-moses.png.png") that
+ * a "Save As" or an upload-after-rename can produce. Limited to the
+ * extensions the uploader accepts so a Bible name with a real dot in
+ * it (unlikely but possible, e.g. "St.John") doesn't get mangled.
+ */
 function stripExtension(filename: string): string {
-  return filename.replace(/\.[a-z0-9]+$/i, "");
+  return filename.replace(/(?:\.(?:png|webp|jpe?g|gif|svg))+$/i, "");
 }
 
 function toTitleCase(slug: string): string {
@@ -84,7 +91,15 @@ function toTitleCase(slug: string): string {
 export function guessStickerFromFilename(
   filename: string,
 ): StickerFilenameGuess | null {
-  const base = stripExtension(filename).toLowerCase();
+  // Normalise: strip extensions, lowercase, then replace any char
+  // that's not slug-safe (dots, spaces, underscores, parens from the
+  // "Save As (1)" case) with a hyphen so the slug seed never carries
+  // a character the server will refuse.
+  const base = stripExtension(filename)
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
   const parts = base.split("-");
   if (parts[0] !== "sticker" || parts.length < 3) return null;
 
