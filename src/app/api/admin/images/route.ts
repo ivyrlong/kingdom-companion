@@ -123,13 +123,16 @@ export async function GET(req: Request) {
     where.contentPackId = packId;
   }
 
+  // 100 was leaving older uploads out of the encyclopedia picker once
+  // the library grew past that. The admin UI is the only caller, so a
+  // thousand still paints instantly and gives us headroom.
   const images = await prisma.imageAsset.findMany({
     where: Object.keys(where).length > 0 ? where : undefined,
     include: {
       contentPack: { select: { id: true, title: true } },
     },
     orderBy: { createdAt: "desc" },
-    take: 100,
+    take: 1000,
   });
 
   return NextResponse.json(images);

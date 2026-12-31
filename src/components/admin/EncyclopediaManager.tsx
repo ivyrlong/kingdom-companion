@@ -724,6 +724,7 @@ function EntryEditor({
       {imagePickerOpen && (
         <ImagePickerModal
           images={images}
+          stickers={stickers}
           onPick={(path) => {
             setImageUrl(path);
             setImagePickerOpen(false);
@@ -737,15 +738,53 @@ function EntryEditor({
 
 /* ── Image Picker ──────────────────────────────────────────────────── */
 
+type PickerItem = {
+  id: string;
+  path: string;
+  label: string;
+  source: "image" | "sticker";
+};
+
 function ImagePickerModal({
   images,
+  stickers,
   onPick,
   onCancel,
 }: {
   images: ImageAsset[];
+  stickers: StickerOption[];
   onPick: (path: string) => void;
   onCancel: () => void;
 }) {
+  // Merge images + stickers into one gallery. The encyclopedia stores
+  // `imageUrl` as a plain path, and both sources ship a public
+  // `uploads/...` path, so either works as a drop-in value — the admin
+  // picks whichever art fits the entry without bouncing between tools.
+  const items: PickerItem[] = [
+    ...images.map<PickerItem>((img) => ({
+      id: `image:${img.id}`,
+      path: img.path,
+      label: img.altText || img.filename,
+      source: "image",
+    })),
+    ...stickers.map<PickerItem>((s) => ({
+      id: `sticker:${s.id}`,
+      path: s.path,
+      label: s.name,
+      source: "sticker",
+    })),
+  ];
+
+  const [sourceFilter, setSourceFilter] = useState<"all" | "image" | "sticker">(
+    "all",
+  );
+  const [query, setQuery] = useState("");
+  const filtered = items.filter((it) => {
+    if (sourceFilter !== "all" && it.source !== sourceFilter) return false;
+    if (!query.trim()) return true;
+    return it.label.toLowerCase().includes(query.toLowerCase());
+  });
+
   return (
     <div
       role="dialog"
@@ -772,23 +811,64 @@ function ImagePickerModal({
             </svg>
           </button>
         </div>
-        {images.length === 0 ? (
+
+        <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+          <div className="flex gap-1 bg-zinc-100 dark:bg-zinc-800 rounded-lg p-1">
+            {(
+              [
+                ["all", `All (${items.length})`],
+                ["image", `Images (${images.length})`],
+                ["sticker", `Stickers (${stickers.length})`],
+              ] as const
+            ).map(([val, lbl]) => (
+              <button
+                key={val}
+                onClick={() => setSourceFilter(val)}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+                  sourceFilter === val
+                    ? "bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-sm"
+                    : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-700"
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+          <input
+            type="search"
+            placeholder="Search by name…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="flex-1 min-w-[180px] rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-sm text-zinc-900 dark:text-zinc-100"
+          />
+        </div>
+
+        {filtered.length === 0 ? (
           <p className="text-center text-zinc-500 dark:text-zinc-400 py-8">
-            No images uploaded yet. Upload some in the Image Manager first.
+            {items.length === 0
+              ? "No images or stickers uploaded yet."
+              : "Nothing matches that filter."}
           </p>
         ) : (
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3">
-            {images.map((img) => (
+            {filtered.map((it) => (
               <button
-                key={img.id}
-                onClick={() => onPick(img.path)}
-                className="aspect-square rounded-lg overflow-hidden bg-zinc-50 dark:bg-zinc-800 border-2 border-transparent hover:border-coral-400 transition"
+                key={it.id}
+                onClick={() => onPick(it.path)}
+                className="group relative aspect-square rounded-lg overflow-hidden bg-zinc-50 dark:bg-zinc-800 border-2 border-transparent hover:border-coral-400 transition"
+                title={it.label}
               >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={`/${img.path}`}
-                  alt={img.altText || img.filename}
+                  src={`/${it.path}`}
+                  alt={it.label}
                   className="w-full h-full object-cover"
                 />
+                {it.source === "sticker" && (
+                  <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-medium uppercase tracking-wide">
+                    Sticker
+                  </span>
+                )}
               </button>
             ))}
           </div>
