@@ -6,7 +6,7 @@ import path from "path";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 
-const VALID_KINDS = ["PERSON", "ANIMAL_PAIR", "ANIMAL_SOLO", "PLANT", "HOME", "SKY"] as const;
+const VALID_KINDS = ["PERSON", "BIBLE_CHARACTER", "ANIMAL_PAIR", "ANIMAL_SOLO", "PLANT", "HOME", "SKY"] as const;
 
 const updateSchema = z.object({
   slug: z

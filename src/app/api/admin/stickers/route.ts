@@ -11,6 +11,7 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB — stickers should be well und
 
 const VALID_KINDS = new Set<StickerKindSlug>([
   "PERSON",
+  "BIBLE_CHARACTER",
   "ANIMAL_PAIR",
   "ANIMAL_SOLO",
   "PLANT",
